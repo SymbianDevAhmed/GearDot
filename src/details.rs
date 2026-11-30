@@ -3056,8 +3056,8 @@ impl DetailsCard {
                     }
                     self.original = updated.clone();
                     self.settings = updated;
-                    self.messages[self.page as usize] = (self.page == Page::Backup)
-                        .then(|| (true, "Backup applied.".into()));
+                    self.messages[self.page as usize] =
+                        (self.page == Page::Backup).then(|| (true, "Backup applied.".into()));
                     let _ = Log::Ui.event("settings", "Settings saved");
                 }
                 Err(error) => {

@@ -223,7 +223,10 @@ mod startup_tests {
         .unwrap();
         assert!(same_startup_executable(Path::new(&registered), current));
         assert!(startup_target(&wide(r#""C:\GearDot.exe" --details"#)).is_none());
-        assert!(!same_startup_executable(Path::new(r"C:\Other\GearDot.exe"), current));
+        assert!(!same_startup_executable(
+            Path::new(r"C:\Other\GearDot.exe"),
+            current
+        ));
     }
 }
 
