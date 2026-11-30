@@ -232,6 +232,13 @@ pub fn same_named_device(left: &InputPeripheral, right: &InputPeripheral) -> boo
         }
 }
 
+fn different_containers(left: &InputPeripheral, right: &InputPeripheral) -> bool {
+    matches!(
+        (&left.container, &right.container),
+        (Some(left), Some(right)) if left != right
+    )
+}
+
 /// Show new Windows endpoints while vendor battery readers finish.
 #[cfg(any(windows, test))]
 pub fn add_new_windows_inputs(
@@ -246,10 +253,15 @@ pub fn add_new_windows_inputs(
                     || (["batteryhub-", "wdbm-", "headsetcontrol-"]
                         .iter()
                         .any(|prefix| old.id.starts_with(prefix))
+                        && !different_containers(old, &device)
                         && (same_named_device(old, &device)
                             || (old.kind == device.kind
                                 && old.usb_ids.is_some()
-                                && old.usb_ids == device.usb_ids)))
+                                && old.usb_ids == device.usb_ids
+                                && matches!(
+                                    (old.connection(), device.connection()),
+                                    (Connection::Dongle, Connection::Usb)
+                                ))))
             })
         {
             continue;
@@ -276,16 +288,15 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
         if old.id == new.id {
             return 4;
         }
-        if let (Some(old_key), Some(new_key)) = (&old.container, &new.container) {
-            if old_key == new_key
-                && old.connection() == Connection::Bluetooth
-                && new.connection() == Connection::Bluetooth
-            {
-                return 3;
-            }
-            if old_key != new_key {
-                return 0;
-            }
+        if different_containers(old, new) {
+            return 0;
+        }
+        if old.container.is_some()
+            && old.container == new.container
+            && old.connection() == Connection::Bluetooth
+            && new.connection() == Connection::Bluetooth
+        {
+            return 3;
         }
         if old.kind != new.kind
             || matches!(
@@ -305,7 +316,11 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
             2
         } else if old.usb_ids.is_some()
             && old.usb_ids == new.usb_ids
-            && (old.battery.is_none() || provider == "headsetcontrol-")
+            && (old.battery.is_none()
+                || provider == "headsetcontrol-"
+                || (old.connection() == Connection::Usb
+                    && new.connection() == Connection::Dongle
+                    && normalized_device_name(&old.name) == normalized_device_name(&new.name)))
         {
             1
         } else {
@@ -342,6 +357,14 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
                     || (matches!(provider, "huawei-" | "soundcore-") && new.earbuds.is_some()))
             {
                 devices[index].earbuds = new.earbuds;
+            }
+            if !ambiguous_controller
+                && devices[index].connection() == Connection::Usb
+                && connection == Connection::Dongle
+                && devices[index].usb_ids.is_some()
+                && devices[index].usb_ids == new.usb_ids
+            {
+                devices[index].connection_override = Some(Connection::Dongle);
             }
             if devices[index].status != InputStatus::WiredOnly
                 && !(devices[index].status == InputStatus::Wired && new.id.starts_with("xinput-"))
@@ -818,6 +841,46 @@ mod tests {
             vec![duplicate, second.clone()]
         ));
         assert_eq!(current, [first, second]);
+    }
+
+    #[test]
+    fn early_inventory_keeps_separate_containers_and_bluetooth_connections() {
+        let mut receiver = reading("Example Mouse").into_device("batteryhub-").unwrap();
+        receiver.container = Some("receiver-container".into());
+        let mut usb = receiver.clone();
+        usb.id = "hid-usb".into();
+        usb.container = Some("usb-container".into());
+        usb.status = InputStatus::Usb;
+        usb.connection_override = None;
+        let mut bluetooth = usb.clone();
+        bluetooth.id = "hid-bluetooth".into();
+        bluetooth.container = None;
+        bluetooth.status = InputStatus::Bluetooth;
+        let mut inventory = vec![receiver.clone()];
+        assert!(add_new_windows_inputs(
+            &mut inventory,
+            vec![usb.clone(), bluetooth.clone()]
+        ));
+        assert_eq!(inventory, [receiver, usb, bluetooth]);
+    }
+
+    #[test]
+    fn receiver_detection_keeps_the_existing_windows_battery() {
+        let mut usb = reading("Example Mouse").into_device("windows-").unwrap();
+        usb.status = InputStatus::Usb;
+        usb.connection_override = None;
+        let mut inventory = vec![usb];
+        merge(
+            &mut inventory,
+            vec![Reading {
+                percent: 80,
+                ..reading("Example Mouse")
+            }],
+            "vendor-",
+        );
+        assert_eq!(inventory.len(), 1);
+        assert_eq!(inventory[0].connection(), Connection::Dongle);
+        assert_eq!(inventory[0].battery.unwrap().percent, 74);
     }
 
     #[test]
