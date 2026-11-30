@@ -76,8 +76,9 @@ impl crate::battery::BatterySource for MadRReceiver {
             .device_list()
             .filter(|d| {
                 d.vendor_id() == 0x373B
-                    && matches!(d.product_id(), 0x1040 | 0x103F)
+                    && matches!(d.product_id(), 0x1040 | 0x103F | 0x104D)
                     && d.usage_page() == 0xFF02
+                    && (d.product_id() != 0x104D || d.usage() == 2)
             })
             .collect();
         // Prefer cable when connected; both modes represent the same mouse.
@@ -93,7 +94,9 @@ impl crate::battery::BatterySource for MadRReceiver {
                         } else {
                             Connection::Dongle
                         };
-                        return Ok(reading.with_connection(connection));
+                        return Ok(reading
+                            .with_connection(connection)
+                            .with_usb_ids(info.vendor_id(), info.product_id()));
                     }
                     Err(error) => last_error = error,
                 },
@@ -124,6 +127,20 @@ mod tests {
         assert_eq!(reading.charging(), Some(true));
         assert!(!reading.estimated());
     }
+    #[test]
+    fn captures_the_mad_r_1k_receiver_id_with_its_battery_report() {
+        let report = [
+            0x08, 0x04, 0, 0, 0, 0x02, 0x64, 0, 0x10, 0x5D, 0, 0, 0, 0, 0, 0, 0x76,
+        ];
+        let reading = MadRProtocol::parse(&report)
+            .unwrap()
+            .unwrap()
+            .with_usb_ids(0x373B, 0x104D);
+        let live = crate::preferences::LiveReading::from_reading(reading, 1);
+        assert_eq!(live.usb_ids, Some((0x373B, 0x104D)));
+        assert_eq!(live.level, Some(100));
+    }
+
     #[test]
     fn rejects_asleep_unrelated_and_invalid_reports() {
         assert_eq!(

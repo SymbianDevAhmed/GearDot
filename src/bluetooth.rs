@@ -122,7 +122,9 @@ fn radio_address(value: &str) -> Option<u64> {
 #[derive(Default)]
 struct Device {
     connected: bool,
+    classic: bool,
     root_name: Option<String>,
+    root_container: Option<String>,
     battery: Option<(u64, u8, Option<String>)>,
     kind: Option<InputKind>,
 }
@@ -163,6 +165,7 @@ impl Device {
             .or(profile_name)
             .unwrap_or_else(|| "Bluetooth device".into());
         Some(BluetoothReading {
+            container: self.root_container,
             id: String::new(),
             name,
             percent,
@@ -171,7 +174,7 @@ impl Device {
     }
 }
 
-fn connected_readings() -> io::Result<Vec<BluetoothReading>> {
+fn connected_devices() -> io::Result<BTreeMap<u64, Device>> {
     let handle = unsafe {
         SetupDiGetClassDevsW(
             std::ptr::null(),
@@ -239,16 +242,82 @@ fn connected_readings() -> io::Result<Vec<BluetoothReading>> {
                 .unwrap_or(0);
             (time, level)
         });
-        devices.entry(address).or_default().observe(
-            root_address.is_some(),
-            connected,
-            name,
-            battery,
-        );
+        let device = devices.entry(address).or_default();
+        device.classic |= connected && id.starts_with("BTHENUM\\DEV_");
+        if root_address.is_some() {
+            if let Some(key) = set
+                .property::<[u8; 16]>(&node, &DEVPKEY_Device_ContainerId, DEVPROP_TYPE_GUID)
+                .and_then(|bytes| {
+                    wireless_battery_monitor::preferences::device_container_key(&bytes)
+                })
+            {
+                device.root_container = Some(key);
+            }
+        }
+        device.observe(root_address.is_some(), connected, name, battery);
     }
 
     observe_classic_connections(&mut devices);
-    let mut readings: Vec<_> = devices
+    Ok(devices)
+}
+
+pub(crate) fn classic_battery_candidates(
+    supported: fn(&str) -> bool,
+) -> io::Result<Vec<(u64, BluetoothReading)>> {
+    Ok(connected_devices()?
+        .into_iter()
+        .filter_map(|(address, device)| {
+            if !device.classic {
+                return None;
+            }
+            let reading = device.reading()?;
+            supported(&reading.name).then_some((address, reading))
+        })
+        .collect())
+}
+
+pub(crate) fn disconnect_classic(address: u64) -> io::Result<()> {
+    use windows_sys::Win32::{Foundation::CloseHandle, System::IO::DeviceIoControl};
+    // bthioctl.h: CTL_CODE(FILE_DEVICE_BLUETOOTH, 3, METHOD_BUFFERED, FILE_ANY_ACCESS).
+    const IOCTL_BTH_DISCONNECT_DEVICE: u32 = (0x41 << 16) | (3 << 2);
+    unsafe {
+        let params = BLUETOOTH_FIND_RADIO_PARAMS {
+            dwSize: size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
+        };
+        let mut radio = null_mut();
+        let find = BluetoothFindFirstRadio(&params, &mut radio);
+        if find.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let result = loop {
+            let mut returned = 0;
+            let ok = DeviceIoControl(
+                radio,
+                IOCTL_BTH_DISCONNECT_DEVICE,
+                (&raw const address).cast(),
+                size_of::<u64>() as u32,
+                null_mut(),
+                0,
+                &mut returned,
+                null_mut(),
+            );
+            let result = if ok != 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            };
+            CloseHandle(radio);
+            if result.is_ok() || BluetoothFindNextRadio(find, &mut radio) == 0 {
+                break result;
+            }
+        };
+        BluetoothFindRadioClose(find);
+        result
+    }
+}
+
+fn connected_readings() -> io::Result<Vec<BluetoothReading>> {
+    let mut readings: Vec<_> = connected_devices()?
         .into_iter()
         .filter_map(|(address, device)| {
             let mut reading = device.reading()?;
@@ -278,6 +347,7 @@ fn observe_classic_connections(devices: &mut BTreeMap<u64, Device>) {
             let name = text(&info.szName);
             let device = devices.entry(address).or_default();
             device.observe(true, true, (!name.is_empty()).then_some(name), None);
+            device.classic = true;
             device.kind = bluetooth_kind(info.ulClassofDevice);
         }
         if unsafe { BluetoothFindNextDevice(handle, &mut info) } == 0 {

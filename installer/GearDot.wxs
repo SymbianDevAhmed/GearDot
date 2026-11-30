@@ -15,8 +15,12 @@
     </Property>
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="DefaultUIFont" Value="Normal" />
+    <Property Id="MsiLogging" Value="iwearucmopv" />
     <Condition Message="GearDot requires 64-bit Windows.">Installed OR VersionNT64</Condition>
     <CustomAction Id="LaunchGearDot" FileKey="MonitorExe" ExeCommand=""
+                  Return="asyncNoWait" />
+    <CustomAction Id="OpenSetupLog" Directory="TARGETDIR"
+                  ExeCommand="&quot;[SystemFolder]notepad.exe&quot; &quot;[MsiLogFileLocation]&quot;"
                   Return="asyncNoWait" />
     <CustomAction Id="UsePreviousInstallFolder" Property="INSTALLFOLDER"
                   Value="[PREVIOUSINSTALLFOLDER]" />

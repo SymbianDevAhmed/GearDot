@@ -32,6 +32,10 @@ Var RepairChoice
 Var Installer
 Var LogFile
 Var Result
+Var LaunchChoice
+Var DetailButton
+Var DetailText
+Var DetailsVisible
 
 !define MUI_ICON "GearDot.ico"
 !define MUI_ABORTWARNING
@@ -41,11 +45,7 @@ Page custom MaintenancePage MaintenanceLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE NewInstallOnly
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_PAGE_CUSTOMFUNCTION_PRE LaunchPageOnly
-!define MUI_FINISHPAGE_RUN "$INSTDIR\GearDot.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch GearDot"
-!define MUI_FINISHPAGE_RUN_NOTCHECKED
-!insertmacro MUI_PAGE_FINISH
+Page custom CompletePage CompleteLeave
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
@@ -75,10 +75,72 @@ Function NewInstallOnly
     ${EndIf}
 FunctionEnd
 
-Function LaunchPageOnly
-    ${If} $Mode != "install"
-    ${OrIf} $Result == 3010
+Function CompletePage
+    !insertmacro MUI_HEADER_TEXT "Setup complete" "Review the result or open the installation log."
+    nsDialogs::Create 1018
+    Pop $0
+    ${If} $0 == error
         Abort
+    ${EndIf}
+    GetDlgItem $0 $HWNDPARENT 1
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:&Finish"
+    StrCpy $LaunchChoice ""
+    StrCpy $2 "GearDot ${VERSION} was installed."
+    ${If} $Mode == "repair"
+        StrCpy $2 "GearDot ${VERSION} was repaired."
+    ${ElseIf} $Mode == "remove"
+        StrCpy $2 "GearDot ${VERSION} was uninstalled."
+    ${EndIf}
+    ${If} $Result == 3010
+        StrCpy $2 "Restart Windows to finish the operation."
+    ${EndIf}
+    ${NSD_CreateLabel} 0 4u 100% 19u "$2"
+    Pop $0
+    ${If} $Mode == "install"
+    ${AndIf} $Result == 0
+        ${NSD_CreateCheckbox} 0 26u 100% 13u "&Launch GearDot"
+        Pop $LaunchChoice
+    ${EndIf}
+    ${NSD_CreateButton} 0 48u 76u 15u "Show &details"
+    Pop $DetailButton
+    ${NSD_OnClick} $DetailButton ToggleSetupDetails
+    ${NSD_CreateButton} 82u 48u 76u 15u "Open &log"
+    Pop $0
+    ${NSD_OnClick} $0 OpenSetupLog
+    ${IfNot} ${FileExists} "$LogFile"
+        EnableWindow $0 0
+    ${EndIf}
+    ${NSD_CreateLabel} 0 70u 100% 64u "Version: ${VERSION}$\r$\nAction: $Mode$\r$\nWindows Installer result: $Result$\r$\nFolder: $INSTDIR"
+    Pop $DetailText
+    ShowWindow $DetailText ${SW_HIDE}
+    StrCpy $DetailsVisible 0
+    nsDialogs::Show
+FunctionEnd
+
+Function ToggleSetupDetails
+    Pop $0
+    ${If} $DetailsVisible == 0
+        ShowWindow $DetailText ${SW_SHOW}
+        ${NSD_SetText} $DetailButton "Hide &details"
+        StrCpy $DetailsVisible 1
+    ${Else}
+        ShowWindow $DetailText ${SW_HIDE}
+        ${NSD_SetText} $DetailButton "Show &details"
+        StrCpy $DetailsVisible 0
+    ${EndIf}
+FunctionEnd
+
+Function OpenSetupLog
+    Pop $0
+    ExecShell "open" "$SYSDIR\notepad.exe" '"$LogFile"'
+FunctionEnd
+
+Function CompleteLeave
+    ${If} $LaunchChoice != ""
+        ${NSD_GetState} $LaunchChoice $0
+        ${If} $0 == ${BST_CHECKED}
+            Exec '"$INSTDIR\GearDot.exe"'
+        ${EndIf}
     ${EndIf}
 FunctionEnd
 

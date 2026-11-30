@@ -247,8 +247,17 @@ impl HidDev {
         Some(tmp[off..got as usize].to_vec())
     }
 
-    /// Reads one input report. None on timeout/error.
+    /// Reads one input report, dropping a zero report ID for legacy callers.
     pub fn read(&self, timeout_ms: u32) -> Option<Vec<u8>> {
+        let mut report = self.read_with_report_id(timeout_ms)?;
+        if report.first() == Some(&0) {
+            report.remove(0);
+        }
+        Some(report)
+    }
+
+    /// Reads one Windows HID input report, keeping the report ID byte.
+    pub fn read_with_report_id(&self, timeout_ms: u32) -> Option<Vec<u8>> {
         let len = self.c.in_len() as usize;
         if !self.overlapped || len == 0 {
             return None;
@@ -263,7 +272,8 @@ impl HidDev {
             }
         }
         let got = self.wait_io(&mut ov, &ev, timeout_ms)?;
-        Self::strip(&tmp, got)
+        tmp.truncate(got as usize);
+        (!tmp.is_empty()).then_some(tmp)
     }
 
     /// For collections without an interrupt OUT pipe: arms a read, sends `data` with

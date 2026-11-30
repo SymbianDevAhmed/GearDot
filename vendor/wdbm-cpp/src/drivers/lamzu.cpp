@@ -67,22 +67,33 @@ void PollLamzu(PollContext& ctx) {
                 req[4] = 0x02;
                 req[6] = 0x83;
                 if (!d.SetFeature(req)) continue;
-                Sleep(100);
-                std::vector<BYTE> r;
-                if (!d.GetFeature(0x00, r) || r.size() < 10) continue;
-                int chg, pct;
-                if (r[1] == 0xA1 && r[4] == 0x02 && r[6] == 0x83) { chg = r[7]; pct = r[8]; }
-                else if (r[0] == 0xA1 && r[3] == 0x02 && r[5] == 0x83) { chg = r[6]; pct = r[7]; }
-                else continue;
-                if (pct > 100) continue;
+                int chg = 0, pct = -1;
+                const bool cable = IsCable(vid, pid);
+                bool asleep = false;
+                for (int attempt = 0; attempt < 6; ++attempt) {
+                    Sleep(50);
+                    std::vector<BYTE> r;
+                    if (!d.GetFeature(0x00, r) || r.size() < 10) continue;
+                    const size_t at = r[0] == 0 ? 1 : 0;
+                    if (r[at + 3] != 0x02 || r[at + 5] != 0x83) continue;
+                    if (!cable && r[at] == 0xA4) {
+                        asleep = true;
+                        break;
+                    }
+                    if (r[at] != 0xA1 || r[at + 7] > 100) continue;
+                    chg = r[at + 6];
+                    pct = r[at + 7];
+                    break;
+                }
+                if (pct < 0 && !asleep) continue;
                 DeviceStatus s;
                 s.key = L"lamzu:" + Hex4(vid) + L":" + Hex4(pid);
                 const wchar_t* name = ModelName(vid, pid);
                 s.name = name ? name : L"LAMZU wireless mouse";
                 s.kind = DeviceKind::Mouse;
-                bool cable = IsCable(vid, pid);
                 s.via = cable ? L"USB cable" : L"2.4 GHz receiver";
-                s.connected = pct > 0 || cable;  // 0 from a dongle = mouse off or out of range
+                s.asleep = asleep;
+                s.connected = pct > 0 || cable || asleep;  // 0 from a dongle = mouse off or out of range
                 if (pct > 0) s.percent = pct;
                 s.charging = chg == 1;
                 ctx.Add(s, vid, pid);

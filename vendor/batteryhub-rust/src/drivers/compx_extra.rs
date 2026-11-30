@@ -52,7 +52,7 @@ struct Product {
     cable: bool,
 }
 
-const PRODUCTS: [Product; 13] = [
+const PRODUCTS: [Product; 25] = [
     Product { vid: 0x3554, pid: 0xF5F7, name: "Scyrox V6 / V8", key: "scyrox:v6v8", cable: false },
     Product { vid: 0x3554, pid: 0xF5F6, name: "Scyrox V6 / V8", key: "scyrox:v6v8", cable: true },
     Product { vid: 0x373B, pid: 0x101B, name: "ATK 8K mouse", key: "compx:373b:101b", cable: false },
@@ -70,6 +70,21 @@ const PRODUCTS: [Product; 13] = [
     // Ardor Gaming Phantom Pro (#181) and Phantom Pro V2 (#185): the same collections.
     Product { vid: 0x3554, pid: 0xF5C4, name: "Ardor Gaming Phantom Pro", key: "compx:3554:f5c4", cable: false },
     Product { vid: 0x3554, pid: 0xF52D, name: "Ardor Gaming Phantom Pro V2", key: "compx:3554:f52d", cable: false },
+    // Additional documented report-8 endpoints. The same collection, length and checksum
+    // gates below still apply (OpenMouse and upstream compatibility notes, including PR #703).
+    Product { vid: 0x3554, pid: 0xF517, name: "Scyrox Turbo 8K receiver", key: "scyrox-turbo:receiver", cable: false },
+    Product { vid: 0x3554, pid: 0xF58E, name: "VXE R1 SE+", key: "atk:dragonfly-r1-se-plus", cable: false },
+    Product { vid: 0x3554, pid: 0xF54B, name: "GravaStar Mercury X PRO", key: "gravastar:mercury-x-pro", cable: false },
+    Product { vid: 0x373B, pid: 0x1286, name: "ATK X1 Ultimate 2.0+", key: "atk:x1-ultimate-2-plus", cable: false },
+    Product { vid: 0x3554, pid: 0xF524, name: "Zaopin 1K mouse", key: "zaopin:1k", cable: false },
+    Product { vid: 0x3554, pid: 0xF526, name: "Zaopin 1K mouse", key: "zaopin:1k", cable: true },
+    Product { vid: 0x373B, pid: 0x1278, name: "ATK 8K mouse", key: "atk:1278", cable: false },
+    Product { vid: 0x3554, pid: 0xF5BC, name: "Dark Project ME5 Pro", key: "dark-project:me5-pro", cable: false },
+    Product { vid: 0x3554, pid: 0xF54F, name: "Redragon M916 / K1NG", key: "redragon:m916", cable: false },
+    Product { vid: 0x3554, pid: 0xF54D, name: "Redragon M916 / K1NG", key: "redragon:m916", cable: true },
+    // Force One Phantom PRO uses the same CompX report over cable and receiver (upstream PR #624).
+    Product { vid: 0x3554, pid: 0xF5CA, name: "Force One Phantom PRO", key: "forceone:phantom-pro", cable: true },
+    Product { vid: 0x3554, pid: 0xF5CC, name: "Force One Phantom PRO", key: "forceone:phantom-pro", cable: false },
     // "Wireless mouse 8k NANO dongle-L" (ATK ZERO, #204): Joule (github.com/DillanCidral/Joule,
     // CompxProvider.cs) reads it with this frame, confirmed on an A9 Ultra V2; also in BatteryTray.
     Product { vid: 0x373B, pid: 0x11FE, name: "ATK 8K mouse", key: "compx:373b:11fe", cable: false },

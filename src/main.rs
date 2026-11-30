@@ -7,15 +7,27 @@ mod background;
 #[cfg(windows)]
 mod bluetooth;
 #[cfg(windows)]
+mod bt_serial;
+#[cfg(windows)]
 mod details;
 #[cfg(any(windows, test))]
 mod driver_bridge;
 #[cfg(windows)]
+mod earbud_actions;
+#[cfg(windows)]
 mod edge_hover;
+#[cfg(windows)]
+mod hid_discovery;
+#[cfg(any(windows, test))]
+mod huawei_earbuds;
 #[cfg(windows)]
 mod icon;
 #[cfg(windows)]
 mod runtime;
+#[cfg(any(windows, test))]
+mod soundcore_earbuds;
+#[cfg(windows)]
+mod system_usage;
 #[cfg(windows)]
 mod taskbar;
 #[cfg(any(windows, test))]
@@ -34,9 +46,47 @@ fn main() {
         return;
     }
 
-    let g435_probe = std::env::args().any(|arg| arg == "--batteryhub-g435-probe");
-    if g435_probe || std::env::args().any(|arg| arg == "--batteryhub-probe") {
-        if driver_bridge::write_batteryhub_response(g435_probe).is_err() {
+    let mut args = std::env::args().skip_while(|arg| arg != "--earbud-action");
+    if args.next().is_some() {
+        let result = args
+            .next()
+            .zip(args.next())
+            .is_some_and(|(id, action)| earbud_actions::respond(&id, &action).is_ok());
+        if !result {
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Some(probe) = std::env::args().find(|arg| {
+        matches!(
+            arg.as_str(),
+            "--batteryhub-g435-probe"
+                | "--batteryhub-probe"
+                | "--moto-buds-probe"
+                | "--baseus-probe"
+                | "--huawei-earbuds-probe"
+                | "--soundcore-earbuds-probe"
+        )
+    }) {
+        if driver_bridge::write_batteryhub_response(&probe).is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(id) = std::env::args()
+        .find_map(|arg| arg.strip_prefix("--listen-hid-battery=").map(str::to_owned))
+    {
+        if hid_discovery::write_candidates(&id).is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(rules) = std::env::args().find_map(|arg| {
+        arg.strip_prefix("--read-hid-calibration=")
+            .map(str::to_owned)
+    }) {
+        if hid_discovery::write_levels(&rules).is_err() {
             std::process::exit(1);
         }
         return;
@@ -61,14 +111,36 @@ fn main() {
     let window = demo || settings || std::env::args().any(|arg| arg == "--details");
     let result: Result<(), Box<dyn std::error::Error>> = (|| {
         let Some(_guard) = runtime::InstanceGuard::acquire(window)? else {
-            if !background && !runtime::focus_details() && !window {
-                std::process::Command::new(std::env::current_exe()?)
-                    .arg("--details")
-                    .spawn()?;
+            if !background && !demo {
+                let page = if settings {
+                    runtime::DetailsPage::Settings
+                } else {
+                    runtime::DetailsPage::Devices
+                };
+                if !runtime::focus_details(page) {
+                    if window {
+                        // Allow an existing details process to finish creating its window.
+                        for _ in 0..12 {
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            if runtime::focus_details(page) {
+                                break;
+                            }
+                        }
+                    } else {
+                        std::process::Command::new(std::env::current_exe()?)
+                            .arg("--details")
+                            .spawn()?;
+                    }
+                }
             }
             return Ok(());
         };
         if window {
+            if !demo && !runtime::monitor_running() {
+                std::process::Command::new(std::env::current_exe()?)
+                    .arg("--background")
+                    .spawn()?;
+            }
             details::show(settings, demo)
         } else {
             app::TrayApp::run(!background)
@@ -89,3 +161,6 @@ fn main() {
 fn main() {
     println!("The tray application runs on Windows. Run cargo test to test the protocol.");
 }
+
+#[cfg(windows)]
+use wireless_battery_monitor::history;

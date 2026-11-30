@@ -1,9 +1,8 @@
 //! Headphone and headset playback endpoints currently active in Windows.
 use super::{ancestors, hid_instance_id, node_string, DEVPKEY_Device_BusReportedDeviceDesc};
 use crate::{
-    device_catalog::is_abkoncore_b780,
+    device_catalog::{self, is_abkoncore_b780},
     preferences::{local_id, InputKind, InputPeripheral, InputStatus},
-    usb_inventory::is_receiver,
 };
 use std::collections::BTreeMap;
 use windows::{
@@ -94,14 +93,14 @@ pub(super) fn connected_headsets() -> windows::core::Result<Vec<InputPeripheral>
             continue;
         }
 
-        let (identity, status, usb_ids) = if let Some((node, id)) = nodes
+        let (identity, status, usb_ids, profile) = if let Some((node, id)) = nodes
             .iter()
             .find(|(_, id)| id.starts_with(r"usb\vid_") && !id.contains("&mi_"))
         {
             // The G435 card is driven by its own receiver, including radio presence.
             let ids = crate::device_catalog::usb_ids(id);
             let profile = ids
-                .and_then(|(vid, pid)| crate::device_catalog::lookup(vid, pid))
+                .and_then(|(vid, pid)| device_catalog::lookup(vid, pid))
                 .filter(|profile| profile.kind == InputKind::Headset);
             if profile.is_some_and(|profile| profile.reader == crate::device_catalog::Reader::G435)
             {
@@ -109,9 +108,8 @@ pub(super) fn connected_headsets() -> windows::core::Result<Vec<InputPeripheral>
             }
             let from_bus = node_string(*node, &DEVPKEY_Device_BusReportedDeviceDesc);
             b780 |= from_bus.as_deref().is_some_and(is_abkoncore_b780);
-            let receiver = profile.is_some_and(|profile| profile.receiver)
-                || is_receiver(&name)
-                || from_bus.as_deref().is_some_and(is_receiver);
+            let receiver =
+                device_catalog::usb_is_receiver(profile, &[Some(&name), from_bus.as_deref()]);
             let status = if b780 {
                 InputStatus::WiredOnly
             } else if receiver {
@@ -119,7 +117,7 @@ pub(super) fn connected_headsets() -> windows::core::Result<Vec<InputPeripheral>
             } else {
                 InputStatus::Usb
             };
-            (id.as_str(), status, ids)
+            (id.as_str(), status, ids, profile)
         } else if nodes
             .iter()
             .any(|(_, id)| id.starts_with("hdaudio\\") || id.starts_with("intelaudio\\"))
@@ -127,18 +125,18 @@ pub(super) fn connected_headsets() -> windows::core::Result<Vec<InputPeripheral>
             if connector.as_ref().and_then(jack_connected) == Some(false) {
                 continue;
             }
-            (endpoint_id.as_str(), InputStatus::Wired, None)
+            (endpoint_id.as_str(), InputStatus::Wired, None, None)
         } else {
             continue;
         };
 
-        if !headset && !b780 {
+        if !headset && !b780 && profile.is_none() {
             continue;
         }
-        let name = usb_ids
-            .and_then(|(vid, pid)| crate::device_catalog::lookup(vid, pid))
-            .filter(|profile| profile.kind == InputKind::Headset)
-            .map_or(name, |profile| profile.name.clone());
+        let name = match profile {
+            Some(profile) if generic_audio_name(&lower_name) => profile.name.clone(),
+            _ => name,
+        };
         let name = if b780 && status == InputStatus::WiredOnly {
             "ABKONCORE Gaming Headset B780".into()
         } else {
@@ -146,6 +144,11 @@ pub(super) fn connected_headsets() -> windows::core::Result<Vec<InputPeripheral>
         };
         let id = local_id("audio-", identity.as_bytes());
         headsets.entry(id.clone()).or_insert(InputPeripheral {
+            container: nodes
+                .iter()
+                .find(|(_, id)| id == identity)
+                .and_then(|(node, _)| super::container_key(*node)),
+            earbuds: None,
             id,
             name,
             kind: InputKind::Headset,
@@ -156,6 +159,14 @@ pub(super) fn connected_headsets() -> windows::core::Result<Vec<InputPeripheral>
         });
     }
     Ok(headsets.into_values().collect())
+}
+
+fn generic_audio_name(name: &str) -> bool {
+    matches!(
+        name,
+        "headset" | "headphones" | "speakers" | "usb audio device"
+    ) || name.ends_with("(usb audio device)")
+        || name.ends_with("(usb audio)")
 }
 
 fn property_text(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {

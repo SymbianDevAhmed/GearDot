@@ -1,16 +1,19 @@
 use crate::{
     bluetooth,
     icon::BatteryIcon,
-    runtime::Notifier,
-    taskbar::{readings_for_display, widget_readings, TaskbarWidget, WidgetEvent, WidgetReading},
+    runtime::{DetailsPage, Notifier},
+    taskbar::{
+        readings_for_display, widget_readings, TaskbarWidget, WidgetEvent, WidgetPreference,
+        WidgetReading,
+    },
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
 use tray_icon::{
-    menu::{Menu, MenuEvent, MenuItem},
-    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu},
+    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent, TrayIconId,
 };
 use winit::{
     application::ApplicationHandler,
@@ -24,19 +27,24 @@ use wireless_battery_monitor::{
     diagnostics::Log,
     palette::{Palette, Rgb},
     preferences::{
-        live_data_dir, new_monitor_session, tray_reading, unix_now, Alert, AlertTracker,
-        BluetoothReading, InputCharge, LiveReading, LiveSnapshot, Settings, TemporaryMute,
+        live_data_dir, new_monitor_session, take_diagnostic_scan_request, tray_reading, unix_now,
+        Alert, AlertTracker, BluetoothReading, InputPeripheral, LiveReading, LiveSnapshot,
+        Settings, TaskbarMode, TemporaryMute,
     },
 };
 
+const DEVICE_CHANGE_DELAY: Duration = Duration::from_millis(300);
 const SETTINGS_CHECK: Duration = Duration::from_secs(2);
+const MENU_SETTLE: Duration = Duration::from_millis(100);
 
 enum Event {
     Menu(MenuEvent),
     Tray(TrayIconEvent),
     Widget(WidgetEvent),
+    DisplayWidget(String, WidgetEvent),
     Reading(DeviceKind, u64, Result<BatteryReading, BatteryError>),
     Bluetooth(u64, std::io::Result<Vec<BluetoothReading>>),
+    WindowsInputs(u64, bool, Vec<InputPeripheral>),
     Inputs(
         u64,
         devices::InputScan,
@@ -47,27 +55,48 @@ enum Event {
 /// Presentation and device schedules are independent of battery protocols.
 pub struct TrayApp {
     tray: Option<TrayIcon>,
+    tray_pressed: Option<TrayIconId>,
+    pending_menu: VecDeque<MenuEvent>,
+    menu_due: Option<Instant>,
+    fallback_update_deferred: bool,
+    snapshot_save_pending: bool,
     tray_appearance: Option<Option<Rgb>>,
     tray_tooltip: String,
+    tray_fallback: bool,
+    fallback_icons: BTreeMap<String, (TrayIcon, WidgetReading, Rgb)>,
+    history: crate::history::DeviceHistory,
     widget: Option<TaskbarWidget>,
     edge: Option<TaskbarWidget>,
+    display_widgets: BTreeMap<(String, bool), Option<TaskbarWidget>>,
+    system_usage: crate::system_usage::Sampler,
+    system_values: [Option<u8>; 3],
+    fallback_system_usage: bool,
     bluetooth_failures: u8,
     bluetooth_pending: bool,
     next_bluetooth: Instant,
     next_inputs: Instant,
     inputs_pending: bool,
-    missing_driver_rows: BTreeSet<String>,
-    missing_bluetooth_rows: BTreeSet<String>,
+    device_change_due: Option<Instant>,
+    rescan_built_in: [bool; 2],
+    rescan_bluetooth: bool,
+    rescan_inputs: bool,
+    windows_inputs_pending: bool,
+    rescan_windows_inputs: bool,
+    diagnostic_scan: Option<String>,
     notifier: Option<Notifier>,
     refresh: MenuItem,
     details: MenuItem,
     settings_item: MenuItem,
+    widget_menu: WidgetMenu,
     alerts: [AlertTracker; 2],
     detected_alerts: BTreeMap<String, AlertTracker>,
+    detected_with_battery: BTreeSet<String>,
+    vibration_until: [Option<Instant>; 4],
     snapshot: LiveSnapshot,
     settings: Settings,
     alerts_muted: bool,
     details_process: Option<std::process::Child>,
+    pending_details_page: Option<DetailsPage>,
     quit: MenuItem,
     proxy: EventLoopProxy<Event>,
     pending: [bool; 2],
@@ -80,6 +109,65 @@ pub struct TrayApp {
     next_settings: Instant,
     startup_error: Option<String>,
     show_on_start: bool,
+}
+
+struct WidgetMenu {
+    modes: [CheckMenuItem; 4],
+    connections: CheckMenuItem,
+    background: CheckMenuItem,
+}
+
+impl WidgetMenu {
+    fn new(settings: &Settings) -> Self {
+        Self {
+            modes: TaskbarMode::ALL.map(|mode| {
+                CheckMenuItem::new(mode.label(), true, mode == settings.taskbar_mode, None)
+            }),
+            connections: CheckMenuItem::new(
+                "Show connection icons",
+                true,
+                settings.connection_icons,
+                None,
+            ),
+            background: CheckMenuItem::new(
+                "Show battery background",
+                true,
+                settings.taskbar_background,
+                None,
+            ),
+        }
+    }
+
+    fn submenu(&self) -> Result<Submenu, tray_icon::menu::Error> {
+        let submenu = Submenu::new("Widget", true);
+        for item in &self.modes {
+            submenu.append(item)?;
+        }
+        submenu.append(&PredefinedMenuItem::separator())?;
+        submenu.append(&self.connections)?;
+        submenu.append(&self.background)?;
+        Ok(submenu)
+    }
+
+    fn selection(&self, id: &MenuId) -> Option<WidgetPreference> {
+        if let Some(index) = self.modes.iter().position(|item| item.id() == id) {
+            Some(WidgetPreference::Mode(TaskbarMode::ALL[index]))
+        } else if self.connections.id() == id {
+            Some(WidgetPreference::ConnectionIcons)
+        } else if self.background.id() == id {
+            Some(WidgetPreference::Background)
+        } else {
+            None
+        }
+    }
+
+    fn sync(&self, settings: &Settings) {
+        for (mode, item) in TaskbarMode::ALL.into_iter().zip(&self.modes) {
+            item.set_checked(mode == settings.taskbar_mode);
+        }
+        self.connections.set_checked(settings.connection_icons);
+        self.background.set_checked(settings.taskbar_background);
+    }
 }
 
 impl TrayApp {
@@ -98,6 +186,7 @@ impl TrayApp {
         let settings = Settings::load();
         let snapshot = LiveSnapshot {
             monitor_session: new_monitor_session(),
+            recent_connections: LiveSnapshot::load().recent_connections,
             refresh_seconds: settings.refresh_seconds,
             device_intervals: DeviceKind::ALL.map(|k| settings.poll_seconds(k)),
             ..Default::default()
@@ -106,28 +195,49 @@ impl TrayApp {
         let now = Instant::now();
         let mut app = Self {
             tray: None,
+            tray_pressed: None,
+            pending_menu: VecDeque::new(),
+            menu_due: None,
+            fallback_update_deferred: false,
+            snapshot_save_pending: false,
             widget: None,
             edge: None,
+            display_widgets: BTreeMap::new(),
+            system_usage: Default::default(),
+            system_values: [None; 3],
+            fallback_system_usage: false,
             bluetooth_failures: 0,
             bluetooth_pending: false,
             next_bluetooth: now,
             next_inputs: now,
             inputs_pending: false,
-            missing_driver_rows: BTreeSet::new(),
-            missing_bluetooth_rows: BTreeSet::new(),
+            device_change_due: None,
+            rescan_built_in: [false; 2],
+            rescan_bluetooth: false,
+            rescan_inputs: false,
+            windows_inputs_pending: false,
+            rescan_windows_inputs: false,
+            diagnostic_scan: None,
             notifier: None,
             tray_appearance: None,
             tray_tooltip: String::new(),
+            tray_fallback: false,
+            fallback_icons: BTreeMap::new(),
+            history: crate::history::DeviceHistory::load(unix_now()),
             refresh: MenuItem::new("Refresh now", true, None),
             details: MenuItem::new("Battery details", true, None),
             settings_item: MenuItem::new("Settings", true, None),
+            widget_menu: WidgetMenu::new(&settings),
             alerts: std::array::from_fn(|_| AlertTracker::default()),
             detected_alerts: BTreeMap::new(),
+            detected_with_battery: BTreeSet::new(),
+            vibration_until: [None; 4],
             alerts_muted: settings.battery_alerts_muted
                 || TemporaryMute::load().active(unix_now(), &snapshot.monitor_session),
             snapshot,
             settings,
             details_process: None,
+            pending_details_page: None,
             quit: MenuItem::new("Exit", true, None),
             proxy,
             pending: [false; 2],
@@ -142,6 +252,10 @@ impl TrayApp {
             show_on_start,
         };
         let event_result = event_loop.run_app(&mut app);
+        if app.quitting {
+            app.finish_details_exit();
+        }
+        let _ = app.history.flush(unix_now(), true);
         app.snapshot.monitor_session.clear();
         for reading in &mut app.snapshot.devices {
             reading.stale = true;
@@ -159,15 +273,20 @@ impl TrayApp {
         Ok(())
     }
 
-    fn create_tray(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    fn tray_menu(&self) -> Result<Menu, tray_icon::menu::Error> {
         let menu = Menu::new();
         menu.append(&self.details)?;
         menu.append(&self.settings_item)?;
         menu.append(&self.refresh)?;
+        menu.append(&self.widget_menu.submenu()?)?;
         menu.append(&self.quit)?;
+        Ok(menu)
+    }
+
+    fn create_tray(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.tray = Some(
             TrayIconBuilder::new()
-                .with_menu(Box::new(menu))
+                .with_menu(Box::new(self.tray_menu()?))
                 .with_tooltip("GearDot · checking for devices")
                 .with_menu_on_left_click(false)
                 .with_icon(BatteryIcon::render(None)?)
@@ -178,7 +297,7 @@ impl TrayApp {
             let _ = proxy.send_event(Event::Widget(event));
         });
         let proxy = self.proxy.clone();
-        self.edge = TaskbarWidget::new(self.settings.widget_options(), true, move |event| {
+        self.edge = TaskbarWidget::new(self.settings.slider_options(), true, move |event| {
             let _ = proxy.send_event(Event::Widget(event));
         });
         self.notifier = Some(Notifier::new());
@@ -186,8 +305,58 @@ impl TrayApp {
         Ok(())
     }
 
-    fn open_details(&mut self, settings: bool) {
-        if crate::runtime::focus_details() {
+    fn change_widget_preference(&mut self, preference: WidgetPreference) {
+        let mut updated = Settings::load();
+        preference.apply(&mut updated);
+        if let Err(error) = updated.save() {
+            let _ = Log::Monitor.event(
+                "settings",
+                &format!("Could not save widget settings: {error}"),
+            );
+        }
+        self.refresh_settings(Instant::now());
+        self.widget_menu.sync(&self.settings);
+    }
+
+    fn apply_menu(&mut self, event_loop: &ActiveEventLoop, event: MenuEvent) {
+        if event.id() == self.quit.id() {
+            self.exit(event_loop);
+        } else if event.id() == self.refresh.id() {
+            self.refresh_now();
+        } else if event.id() == self.details.id() {
+            self.open_details(DetailsPage::Devices);
+        } else if event.id() == self.settings_item.id() {
+            self.open_details(DetailsPage::Settings);
+        } else if let Some(preference) = self.widget_menu.selection(event.id()) {
+            self.change_widget_preference(preference);
+        }
+    }
+
+    fn publish_snapshot(&mut self) {
+        if let Err(error) = self.snapshot.save() {
+            if !self.snapshot_save_pending {
+                let _ = Log::Monitor.event(
+                    "snapshot",
+                    &format!("Could not publish device data: {error}"),
+                );
+            }
+            self.snapshot_save_pending = true;
+        } else {
+            self.snapshot_save_pending = false;
+        }
+    }
+
+    fn open_details(&mut self, page: DetailsPage) {
+        self.pending_details_page = Some(page);
+        self.route_details_request(false);
+    }
+
+    fn route_details_request(&mut self, already_opening: bool) {
+        let Some(page) = self.pending_details_page else {
+            return;
+        };
+        if crate::runtime::focus_details(page) {
+            self.pending_details_page = None;
             return;
         }
         if self
@@ -197,11 +366,16 @@ impl TrayApp {
         {
             return;
         }
+        self.pending_details_page = None;
+        if already_opening {
+            return;
+        }
         if let Ok(exe) = std::env::current_exe() {
-            self.details_process = std::process::Command::new(exe)
-                .arg(if settings { "--settings" } else { "--details" })
-                .spawn()
-                .ok();
+            let arg = match page {
+                DetailsPage::Devices => "--details",
+                DetailsPage::Settings => "--settings",
+            };
+            self.details_process = std::process::Command::new(exe).arg(arg).spawn().ok();
         }
     }
 
@@ -211,6 +385,7 @@ impl TrayApp {
             return;
         }
         self.pending[index] = true;
+        self.rescan_built_in[index] = false;
         self.refresh.set_enabled(false);
         let proxy = self.proxy.clone();
         let epoch = self.epoch;
@@ -231,6 +406,7 @@ impl TrayApp {
             return;
         }
         self.bluetooth_pending = true;
+        self.rescan_bluetooth = false;
         let proxy = self.proxy.clone();
         let epoch = self.epoch;
         if let Err(error) = std::thread::Builder::new()
@@ -241,6 +417,7 @@ impl TrayApp {
         {
             self.bluetooth_pending = false;
             self.next_bluetooth = Instant::now() + Duration::from_secs(30);
+            self.snapshot.bluetooth_error = Some(error.to_string());
             let _ = Log::Monitor.event("bluetooth", &error.to_string());
         }
     }
@@ -250,24 +427,45 @@ impl TrayApp {
             return;
         }
         self.inputs_pending = true;
+        self.rescan_inputs = false;
         let proxy = self.proxy.clone();
         let epoch = self.epoch;
+        let calibrations = self.settings.hid_calibrations.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("input-probe".into())
             .spawn(move || {
                 let mut scan = devices::connected_inputs();
+                let _ = proxy.send_event(Event::WindowsInputs(epoch, false, scan.devices.clone()));
                 let cached_phone = crate::driver_bridge::poll(&mut scan.devices);
+                crate::hid_discovery::apply(&mut scan.devices, &calibrations);
                 let _ = proxy.send_event(Event::Inputs(epoch, scan, cached_phone));
             })
         {
             self.inputs_pending = false;
             self.next_inputs = Instant::now() + Duration::from_secs(12);
+            self.snapshot.inputs_hid_error = Some(error.to_string());
             let _ = Log::Monitor.event("device driver", &error.to_string());
         }
     }
 
+    fn request_windows_inputs(&mut self) {
+        self.rescan_windows_inputs = false;
+        let proxy = self.proxy.clone();
+        let epoch = self.epoch;
+        self.windows_inputs_pending = std::thread::Builder::new()
+            .name("windows-device-inventory".into())
+            .spawn(move || {
+                let devices = devices::connected_inputs().devices;
+                let _ = proxy.send_event(Event::WindowsInputs(epoch, true, devices));
+            })
+            .is_ok();
+    }
+
     fn refresh_now(&mut self) {
-        self.next_inputs = Instant::now();
+        self.device_change_due = None;
+        self.rescan_built_in = [true; 2];
+        self.rescan_bluetooth = true;
+        self.rescan_inputs = true;
         for kind in DeviceKind::ALL {
             self.request(kind);
         }
@@ -275,8 +473,38 @@ impl TrayApp {
         self.request_inputs();
     }
 
+    fn finish_diagnostic_scan(&mut self) {
+        if self.suspended
+            || self.quitting
+            || self
+                .pending
+                .iter()
+                .chain(&self.rescan_built_in)
+                .any(|pending| *pending)
+            || self.bluetooth_pending
+            || self.rescan_bluetooth
+            || self.inputs_pending
+            || self.rescan_inputs
+        {
+            return;
+        }
+        if let Some(id) = self.diagnostic_scan.take() {
+            self.snapshot.completed_diagnostic_scan = id;
+            self.publish_snapshot();
+        }
+    }
+
     fn refresh_settings(&mut self, now: Instant) {
         self.next_settings = now + SETTINGS_CHECK;
+        self.route_details_request(true);
+        if self.snapshot_save_pending {
+            self.publish_snapshot();
+        }
+        if !crate::runtime::in_menu_mode() {
+            if let Some(tray) = self.tray.as_ref().filter(|tray| tray.rect().is_none()) {
+                let _ = tray.set_visible(true);
+            }
+        }
         let wall = unix_now();
         if wall.saturating_sub(self.last_wall_check) > 20 {
             self.resume_devices();
@@ -286,6 +514,11 @@ impl TrayApp {
             if std::fs::remove_file(dir.join("refresh.request")).is_ok() {
                 self.refresh_now();
             }
+        }
+        if let Some(id) = take_diagnostic_scan_request() {
+            self.diagnostic_scan = Some(id);
+            self.refresh_now();
+            self.finish_diagnostic_scan();
         }
         let updated = Settings::load();
         let muted = updated.battery_alerts_muted
@@ -297,13 +530,27 @@ impl TrayApp {
         }
         self.alerts_muted = muted;
         if updated != self.settings {
+            if updated.hid_calibrations != self.settings.hid_calibrations {
+                self.rescan_inputs = true;
+            }
             let interval_changed = updated.refresh_seconds != self.settings.refresh_seconds
                 || updated.profiles != self.settings.profiles;
+            self.detected_alerts.retain(|id, _| {
+                use wireless_battery_monitor::preferences::DetectedAlerts;
+                DetectedAlerts::from(self.settings.battery_profile_for(id))
+                    == DetectedAlerts::from(updated.battery_profile_for(id))
+            });
+            for kind in DeviceKind::ALL {
+                if self.settings.profile(kind) != updated.profile(kind) {
+                    self.alerts[kind.index()] = AlertTracker::default();
+                }
+            }
             self.settings = updated;
+            self.widget_menu.sync(&self.settings);
             let _ = Log::Monitor.event("settings", "Preferences applied");
             self.snapshot.refresh_seconds = self.settings.refresh_seconds;
             self.snapshot.device_intervals = DeviceKind::ALL.map(|k| self.settings.poll_seconds(k));
-            let _ = self.snapshot.save();
+            self.publish_snapshot();
             if interval_changed {
                 for (i, due) in self.next_due.iter_mut().enumerate() {
                     if !self.pending[i] {
@@ -341,7 +588,10 @@ impl TrayApp {
         let mut delay = Duration::from_secs(self.settings.poll_seconds(kind));
         let status = match result {
             Ok(reading) => {
-                if let Some(alert) = self.alerts[index].observe_profile(reading, profile) {
+                if let Some(alert) = self.alerts[index]
+                    .observe_profile(reading, profile)
+                    .filter(|_| !self.settings.is_linked(kind.profile_id()))
+                {
                     let _ = Log::Monitor.event("alert", &format!("{}: {:?}", kind.name(), alert));
                     if let Some(notifier) = self.notifier.as_mut().filter(|_| !self.alerts_muted) {
                         match alert {
@@ -389,6 +639,7 @@ impl TrayApp {
         let previous = &self.snapshot.devices[index];
         if !self.alerts_muted
             && self.settings.connection_alerts
+            && !self.settings.is_linked(kind.profile_id())
             && previous.checked_at != 0
             && !previous.message.is_empty()
             && !previous.online()
@@ -418,82 +669,265 @@ impl TrayApp {
             let _ = Log::Monitor.event("device", &format!("{}: {}", kind.name(), label));
         }
         self.snapshot.devices[index] = status;
-        let _ = self.snapshot.save();
+        self.publish_snapshot();
         self.update_ui();
+        if self.settings.is_linked(kind.profile_id()) {
+            self.update_detected_alerts(now);
+        }
     }
 
     fn update_detected_alerts(&mut self, now: u64) {
-        let profile = self.settings.default_profile();
         let mut connected = BTreeSet::new();
+        let mut with_battery = BTreeSet::new();
         let mut notifications = Vec::new();
 
-        for reading in self.snapshot.connected_bluetooth(now) {
-            let id = reading.profile_id();
-            let name = self.settings.detected_name(&id, &reading.name);
-            let visible = self.settings.detected_visible(&id);
-            let tracker = self.detected_alerts.entry(id.to_string()).or_default();
-            connected.insert(id);
-            if let Some(level) = reading.percent {
-                if tracker.observe_telemetry(level, None, false, profile) == Some(Alert::Low)
-                    && visible
-                {
-                    notifications.push(("Low battery", format!("{name} · {level}%")));
-                }
-            }
-        }
-
-        for device in self.snapshot.connected_inputs(now) {
-            let id = device.profile_id();
-            let name = self.settings.detected_name(&id, &device.name);
-            let visible = self.settings.detected_visible(&id);
-            let tracker = self.detected_alerts.entry(id.to_string()).or_default();
-            connected.insert(id);
-            if let Some(battery) = device.battery {
-                if battery.stale {
-                    continue;
-                }
-                let charging = battery.charge == InputCharge::Charging;
-                let prefix = if battery.estimated { "~" } else { "" };
-                let battery_text = format!("{prefix}{}%", battery.percent);
-                let alert = tracker.observe_telemetry(
-                    battery.percent,
-                    Some(charging),
-                    battery.estimated,
-                    profile,
-                );
-                match alert.filter(|_| visible) {
-                    Some(Alert::Low) => {
-                        notifications.push(("Low battery", format!("{name} · {battery_text}")))
-                    }
-                    Some(Alert::Full) => {
-                        notifications.push(("Battery full", format!("{name} · {battery_text}")))
-                    }
-                    None => {}
-                }
-            } else if tracker.observe_coarse(device.status, profile) == Some(Alert::Low) && visible
+        for reading in widget_readings(&self.settings, &self.snapshot, now) {
+            if DeviceKind::ALL
+                .into_iter()
+                .any(|kind| kind.profile_id() == reading.id)
+                && !self.settings.is_linked(&reading.id)
             {
-                let level = device.status.level_label().unwrap_or("Low");
-                notifications.push(("Low battery", format!("{name} · {level}")));
+                continue;
+            }
+            let profile = self.settings.battery_profile_for(&reading.id);
+            connected.insert(reading.id.clone());
+            if !reading.unavailable
+                && !self.settings.is_linked(&reading.id)
+                && with_battery.insert(reading.id.clone())
+                && !reading.stale
+                && !self.detected_with_battery.contains(&reading.id)
+                && self.settings.connection_alerts
+            {
+                notifications.push(("Device connected", reading.battery_summary()));
+            }
+            let tracker = self.detected_alerts.entry(reading.id.clone()).or_default();
+            if reading.stale {
+                continue;
+            }
+            let alert = if reading.unavailable {
+                let status = match reading.coarse {
+                    Some("Empty") => wireless_battery_monitor::preferences::InputStatus::Empty,
+                    Some("Low") => wireless_battery_monitor::preferences::InputStatus::Low,
+                    Some("Medium") => wireless_battery_monitor::preferences::InputStatus::Medium,
+                    Some("Full") => wireless_battery_monitor::preferences::InputStatus::Full,
+                    _ => continue,
+                };
+                tracker.observe_coarse(status, profile)
+            } else {
+                tracker.observe_telemetry(
+                    reading.level,
+                    reading.charge_known.then_some(reading.charging),
+                    reading.estimated,
+                    profile,
+                )
+            };
+            if let Some(alert) = alert {
+                let title = if alert == Alert::Low {
+                    "Low battery"
+                } else {
+                    "Battery full"
+                };
+                notifications.push((title, reading.battery_summary()));
+                if alert == Alert::Low && self.settings.controller_vibration && !self.alerts_muted {
+                    if let Some(slot) = reading
+                        .id
+                        .strip_prefix("xinput-")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .filter(|&slot| slot < self.vibration_until.len())
+                    {
+                        self.set_controller_vibration(slot, true);
+                    }
+                }
             }
         }
+        self.detected_with_battery = with_battery;
         self.detected_alerts
             .retain(|id, _| connected.contains(id.as_str()));
         if let Some(notifier) = self.notifier.as_mut().filter(|_| !self.alerts_muted) {
             for (title, message) in notifications {
-                notifier.show(title, &message, false, self.settings.notification_sound);
+                notifier.show(
+                    title,
+                    &message,
+                    title == "Device connected",
+                    self.settings.notification_sound,
+                );
             }
         }
     }
 
-    fn update_ui(&mut self) {
-        let options = self.settings.widget_options();
-        let readings = widget_readings(&self.settings, &self.snapshot, unix_now());
-        if let Some(widget) = self.widget.as_mut() {
-            widget.update(
-                readings_for_display(&readings, &self.settings, false),
-                options,
-            );
+    fn set_controller_vibration(&mut self, slot: usize, on: bool) {
+        use windows_sys::Win32::UI::Input::XboxController::{XInputSetState, XINPUT_VIBRATION};
+        let motors = XINPUT_VIBRATION {
+            wLeftMotorSpeed: if on { 16_000 } else { 0 },
+            wRightMotorSpeed: if on { 9_000 } else { 0 },
+        };
+        let sent = unsafe { XInputSetState(slot as u32, &motors) } == 0;
+        self.vibration_until[slot] =
+            (on && sent).then(|| Instant::now() + Duration::from_millis(250));
+    }
+
+    fn stop_controller_vibration(&mut self) {
+        for slot in 0..self.vibration_until.len() {
+            if self.vibration_until[slot].is_some() {
+                self.set_controller_vibration(slot, false);
+            }
         }
+    }
+
+    fn update_widget_surfaces(&mut self, readings: &[WidgetReading]) {
+        use crate::taskbar::{displays, with_system_usage};
+        let mut taskbar_options = self.settings.widget_options();
+        let mut edge_options = self.settings.slider_options();
+        let battery = readings_for_display(readings, &self.settings, false);
+        let edge = readings_for_display(readings, &self.settings, true);
+        let is_independent = self.settings.independent_displays;
+        let active_displays = if is_independent {
+            displays()
+        } else {
+            Vec::new()
+        };
+        let sample = if is_independent {
+            taskbar_options.taskbar
+                && active_displays.iter().any(|d| {
+                    let p = self.settings.display_settings_for(&d.id, d.primary);
+                    p.taskbar && p.system_usage
+                })
+        } else {
+            taskbar_options.taskbar && taskbar_options.system_usage
+        };
+        if sample {
+            self.system_values = self.system_usage.sample(Instant::now());
+        } else {
+            self.system_usage = Default::default();
+            self.system_values = [None; 3];
+        }
+        self.fallback_system_usage = false;
+        self.tray_fallback = false;
+        if is_independent {
+            taskbar_options.taskbar = false;
+            edge_options.edge = false;
+        }
+        if let Some(widget) = self.widget.as_mut() {
+            let values = if !is_independent && taskbar_options.system_usage {
+                with_system_usage(battery.clone(), self.system_values)
+            } else {
+                battery.clone()
+            };
+            widget.update(values, taskbar_options);
+            self.tray_fallback = !is_independent && widget.fallback_active();
+        } else {
+            self.tray_fallback = !is_independent && taskbar_options.taskbar;
+        }
+        if let Some(widget) = self.edge.as_mut() {
+            widget.update(edge.clone(), edge_options);
+        }
+        if !is_independent {
+            self.display_widgets.clear();
+            self.fallback_system_usage = self.tray_fallback && taskbar_options.system_usage;
+        } else {
+            let base = self.settings.widget_options();
+            let edge_base = self.settings.slider_options();
+            let mut active = BTreeSet::new();
+            for display in active_displays {
+                let prefs = self
+                    .settings
+                    .display_settings_for(&display.id, display.primary);
+                let taskbar = prefs.taskbar_options(base);
+                let slider = prefs.edge_options(edge_base);
+                for (is_edge, options) in [(false, taskbar), (true, slider)] {
+                    let enabled = if is_edge {
+                        options.edge
+                    } else {
+                        options.taskbar
+                    };
+                    if !enabled {
+                        continue;
+                    }
+                    let key = (display.id.clone(), is_edge);
+                    active.insert(key.clone());
+                    let widget = self.display_widgets.entry(key).or_insert_with(|| {
+                        let proxy = self.proxy.clone();
+                        let id = display.id.clone();
+                        let mut initial = options;
+                        initial.taskbar = false;
+                        initial.edge = false;
+                        TaskbarWidget::new(initial, is_edge, move |event| {
+                            let event = match event {
+                                WidgetEvent::Preference(_) | WidgetEvent::TaskbarFallback => {
+                                    Event::DisplayWidget(id.clone(), event)
+                                }
+                                _ => Event::Widget(event),
+                            };
+                            let _ = proxy.send_event(event);
+                        })
+                    });
+                    let values = if is_edge {
+                        edge.clone()
+                    } else if options.system_usage {
+                        with_system_usage(battery.clone(), self.system_values)
+                    } else {
+                        battery.clone()
+                    };
+                    let fallback = if let Some(widget) = widget {
+                        widget.bind_display(&display);
+                        widget.update(values, options);
+                        widget.fallback_active()
+                    } else {
+                        !is_edge
+                    };
+                    if !is_edge && fallback {
+                        self.tray_fallback = true;
+                        self.fallback_system_usage |= options.system_usage;
+                    }
+                }
+            }
+            self.display_widgets
+                .retain(|key, widget| active.contains(key) && widget.is_some());
+        }
+        self.update_fallback_icons(battery);
+    }
+
+    fn update_ui(&mut self) {
+        let now = unix_now();
+        let readings = widget_readings(&self.settings, &self.snapshot, now);
+        if self.snapshot.remember_connections(
+            now,
+            readings
+                .iter()
+                .filter(|reading| !reading.stale && !self.settings.is_linked(&reading.id))
+                .map(
+                    |reading| wireless_battery_monitor::preferences::RecentConnection {
+                        id: reading.id.clone(),
+                        name: reading.name.clone(),
+                        kind: reading.glyph.label().into(),
+                        connection: reading.connection,
+                        seen: now,
+                    },
+                ),
+        ) {
+            self.publish_snapshot();
+        }
+        if self.settings.battery_history {
+            for reading in readings.iter().filter(|r| !r.unavailable && !r.stale) {
+                let charging = reading
+                    .charge_known
+                    .then_some(reading.charging || reading.full);
+                self.history.record(
+                    &reading.id,
+                    crate::history::Sample {
+                        at: reading.checked_at,
+                        percent: reading.level,
+                        millivolts: 0,
+                        charging,
+                    },
+                    now,
+                );
+            }
+            if let Err(error) = self.history.flush(now, false) {
+                let _ = Log::Monitor.event("battery history", &error.to_string());
+            }
+        }
+        self.update_widget_surfaces(&readings);
         if let Some(tray) = &self.tray {
             let target = self.settings.tray_device.as_deref();
             let selected = tray_reading(&readings, target, |reading| {
@@ -536,11 +970,97 @@ impl TrayApp {
                 self.tray_tooltip = tooltip;
             }
         }
-        if let Some(widget) = self.edge.as_mut() {
-            widget.update(
-                readings_for_display(&readings, &self.settings, true),
-                options,
-            );
+    }
+
+    fn update_fallback_icons(&mut self, readings: Vec<WidgetReading>) {
+        // A native tray popup can pump events while it still owns its icon's window.
+        if self.menu_due.is_some() || crate::runtime::in_menu_mode() {
+            self.fallback_update_deferred = true;
+            return;
+        }
+        self.fallback_update_deferred = false;
+        if !self.tray_fallback || !self.settings.taskbar_widget {
+            self.fallback_icons.clear();
+            return;
+        }
+        let light = crate::taskbar::light_taskbar();
+        let palette = Palette::for_theme(light);
+        // Leave a bounded number of native icons even if a machine has many peripherals.
+        let readings = if self.fallback_system_usage {
+            crate::taskbar::with_system_usage(readings, self.system_values)
+        } else {
+            readings
+        };
+        let readings = readings.into_iter().take(24).collect::<Vec<_>>();
+        self.fallback_icons
+            .retain(|id, _| readings.iter().any(|r| &r.id == id));
+        for reading in readings {
+            let level = (!reading.unavailable).then_some(reading.level);
+            let colour = if reading.metric.is_some() {
+                palette.accent
+            } else if reading.stale || reading.unavailable {
+                palette.muted
+            } else {
+                palette.battery_colour(
+                    reading.level,
+                    reading.low_threshold,
+                    reading.charging,
+                    reading.full,
+                )
+            };
+            let charge = reading
+                .shows_charge()
+                .then(|| crate::icon::taskbar_charge_ink(light));
+            let tooltip: String = reading.battery_summary().chars().take(60).collect();
+            if let Some((icon, previous, previous_colour)) =
+                self.fallback_icons.get_mut(&reading.id)
+            {
+                if reading.level != previous.level
+                    || reading.unavailable != previous.unavailable
+                    || reading.shows_charge() != previous.shows_charge()
+                    || colour != *previous_colour
+                {
+                    if let Ok(level_icon) = BatteryIcon::render_level(
+                        level,
+                        colour,
+                        palette.surface,
+                        palette.border,
+                        charge,
+                    ) {
+                        if icon.set_icon(Some(level_icon)).is_ok() {
+                            *previous_colour = colour;
+                            previous.level = reading.level;
+                            previous.unavailable = reading.unavailable;
+                            previous.charging = reading.charging;
+                            previous.full = reading.full;
+                            previous.stale = reading.stale;
+                        }
+                    }
+                }
+                if (previous.name != reading.name
+                    || previous.detail != reading.detail
+                    || previous.earbuds != reading.earbuds)
+                    && icon.set_tooltip(Some(&tooltip)).is_ok()
+                {
+                    previous.name.clone_from(&reading.name);
+                    previous.detail.clone_from(&reading.detail);
+                    previous.earbuds = reading.earbuds;
+                }
+            } else if let (Ok(level_icon), Ok(menu)) = (
+                BatteryIcon::render_level(level, colour, palette.surface, palette.border, charge),
+                self.tray_menu(),
+            ) {
+                if let Ok(icon) = TrayIconBuilder::new()
+                    .with_menu(Box::new(menu))
+                    .with_menu_on_left_click(false)
+                    .with_icon(level_icon)
+                    .with_tooltip(tooltip)
+                    .build()
+                {
+                    self.fallback_icons
+                        .insert(reading.id.clone(), (icon, reading, colour));
+                }
+            }
         }
     }
 
@@ -549,6 +1069,8 @@ impl TrayApp {
             return;
         }
         self.suspended = true;
+        self.stop_controller_vibration();
+        self.device_change_due = None;
         self.snapshot.bluetooth.clear();
         self.snapshot.input_peripherals.clear();
         if let Some(notifier) = self.notifier.as_mut() {
@@ -564,7 +1086,7 @@ impl TrayApp {
             reading.charging = None;
             reading.message = "System suspended".into();
         }
-        let _ = self.snapshot.save();
+        self.publish_snapshot();
         let _ = Log::Monitor.event("power", "Suspended; readings invalidated");
         self.update_ui();
     }
@@ -583,7 +1105,7 @@ impl TrayApp {
         }
         self.next_due = [Instant::now(); 2];
         self.last_wall_check = unix_now();
-        let _ = self.snapshot.save();
+        self.publish_snapshot();
         let _ = Log::Monitor.event("power", "Resumed; refreshing devices");
         self.update_ui();
         self.refresh_now();
@@ -591,8 +1113,33 @@ impl TrayApp {
 
     fn exit(&mut self, event_loop: &ActiveEventLoop) {
         self.quitting = true;
-        if !self.pending.iter().any(|v| *v) {
-            event_loop.exit();
+        self.stop_controller_vibration();
+        self.pending_details_page = None;
+        crate::runtime::close_details_window();
+        event_loop.exit();
+    }
+
+    fn finish_details_exit(&mut self) {
+        let Some(child) = self.details_process.as_mut() else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_millis(600);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    // The child may have been starting when Exit was chosen.
+                    crate::runtime::close_details_window();
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                _ => {
+                    // Only terminate the details process this monitor launched.
+                    if child.kill().is_ok() {
+                        let _ = child.wait();
+                    }
+                    return;
+                }
+            }
         }
     }
 }
@@ -607,27 +1154,80 @@ impl ApplicationHandler<Event> for TrayApp {
             }
             self.refresh_now();
             if std::mem::take(&mut self.show_on_start) {
-                self.open_details(false);
+                self.open_details(DetailsPage::Devices);
             }
         }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
-            Event::Menu(event) if event.id() == self.quit.id() => self.exit(event_loop),
-            Event::Menu(event) if event.id() == self.refresh.id() => self.refresh_now(),
-            Event::Menu(event) if event.id() == self.details.id() => self.open_details(false),
-            Event::Menu(event) if event.id() == self.settings_item.id() => self.open_details(true),
-            Event::Menu(_) => {}
+            Event::Menu(event) => {
+                self.tray_pressed = None;
+                self.pending_menu.push_back(event);
+                self.menu_due = Some(Instant::now() + MENU_SETTLE);
+            }
             Event::Tray(TrayIconEvent::Click {
+                id,
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Down,
+                ..
+            }) => {
+                self.tray_pressed =
+                    (self.menu_due.is_none() && !crate::runtime::in_menu_mode()).then_some(id);
+            }
+            Event::Tray(TrayIconEvent::Click {
+                id,
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            }) => self.open_details(false),
+            }) => {
+                if self.tray_pressed.take().as_ref() == Some(&id) && self.menu_due.is_none() {
+                    self.open_details(DetailsPage::Devices);
+                }
+            }
+            Event::Tray(TrayIconEvent::Click {
+                button: MouseButton::Right,
+                ..
+            })
+            | Event::Tray(TrayIconEvent::Leave { .. }) => self.tray_pressed = None,
             Event::Tray(_) => {}
-            Event::Widget(WidgetEvent::Details) => self.open_details(false),
-            Event::Widget(WidgetEvent::Settings) => self.open_details(true),
-            Event::Widget(WidgetEvent::Refresh | WidgetEvent::DevicesChanged) => self.refresh_now(),
+            Event::Widget(WidgetEvent::Details) => self.open_details(DetailsPage::Devices),
+            Event::Widget(WidgetEvent::Settings) => self.open_details(DetailsPage::Settings),
+            Event::Widget(WidgetEvent::Refresh) => self.refresh_now(),
+            Event::Widget(WidgetEvent::Preference(preference)) => {
+                self.change_widget_preference(preference)
+            }
+            Event::Widget(WidgetEvent::DevicesChanged) => {
+                if !self.suspended && !self.quitting {
+                    self.device_change_due
+                        .get_or_insert_with(|| Instant::now() + DEVICE_CHANGE_DELAY);
+                }
+            }
+            Event::Widget(WidgetEvent::TaskbarFallback)
+            | Event::DisplayWidget(_, WidgetEvent::TaskbarFallback) => {
+                let readings = widget_readings(&self.settings, &self.snapshot, unix_now());
+                self.update_widget_surfaces(&readings);
+            }
+            Event::DisplayWidget(id, WidgetEvent::Preference(preference)) => {
+                let mut updated = Settings::load();
+                if let Some(display) = crate::taskbar::displays().into_iter().find(|d| d.id == id) {
+                    let mut prefs = updated.display_settings_for(&id, display.primary);
+                    match preference {
+                        WidgetPreference::Mode(mode) => prefs.taskbar_mode = mode,
+                        WidgetPreference::ConnectionIcons => {
+                            prefs.connection_icons = !prefs.connection_icons
+                        }
+                        WidgetPreference::Background => prefs.background = !prefs.background,
+                    }
+                    updated.display_settings.insert(id, prefs);
+                    if updated.save().is_ok() {
+                        self.settings = updated;
+                        let readings = widget_readings(&self.settings, &self.snapshot, unix_now());
+                        self.update_widget_surfaces(&readings);
+                    }
+                }
+            }
+            Event::DisplayWidget(_, _) => {}
             Event::Widget(WidgetEvent::Exit) => self.exit(event_loop),
             Event::Widget(WidgetEvent::Suspend) => self.suspend_devices(),
             Event::Widget(WidgetEvent::Resume) => {
@@ -635,37 +1235,46 @@ impl ApplicationHandler<Event> for TrayApp {
                     self.resume_devices();
                 }
             }
+            Event::WindowsInputs(epoch, during_battery_scan, devices) => {
+                if during_battery_scan {
+                    self.windows_inputs_pending = false;
+                }
+                if epoch == self.epoch
+                    && !self.suspended
+                    && !self.quitting
+                    && self.rescan_inputs == during_battery_scan
+                    && crate::driver_bridge::add_new_windows_inputs(
+                        &mut self.snapshot.input_peripherals,
+                        devices,
+                    )
+                {
+                    self.snapshot.inputs_checked_at = unix_now();
+                    self.publish_snapshot();
+                    self.update_ui();
+                }
+            }
             Event::Inputs(epoch, mut inputs, cached_phone) => {
                 self.inputs_pending = false;
-                if epoch == self.epoch && !self.suspended {
+                if epoch == self.epoch && !self.suspended && !self.rescan_inputs {
                     self.next_inputs = Instant::now() + Duration::from_secs(12);
                     let now = unix_now();
                     for device in &mut inputs.devices {
+                        if device.id.starts_with("bt-") && device.container.is_none() {
+                            device.container = self
+                                .snapshot
+                                .bluetooth
+                                .iter()
+                                .find(|r| r.id == device.id)
+                                .and_then(|r| r.container.clone());
+                        }
                         let previous = self
                             .snapshot
                             .input_peripherals
                             .iter()
-                            .find(|previous| previous.id == device.id)
+                            .find(|previous| device.retains_battery_from(previous))
                             .and_then(|previous| previous.battery);
                         if let Some(reading) = device.battery.as_mut() {
                             reading.checked_at = now;
-                            if previous.is_none()
-                                && self.settings.connection_alerts
-                                && !self.alerts_muted
-                                && self.settings.detected_visible(&device.id)
-                            {
-                                if let Some(notifier) = self.notifier.as_mut() {
-                                    let name =
-                                        self.settings.detected_name(&device.id, &device.name);
-                                    let prefix = if reading.estimated { "~" } else { "" };
-                                    notifier.show(
-                                        "Device connected",
-                                        &format!("{name} · {prefix}{}%", reading.percent),
-                                        true,
-                                        self.settings.notification_sound,
-                                    );
-                                }
-                            }
                         } else if inputs.hid_error.is_none() {
                             device.battery = previous
                                 .filter(|reading| now.saturating_sub(reading.checked_at) <= 60)
@@ -675,28 +1284,6 @@ impl ApplicationHandler<Event> for TrayApp {
                                 });
                         }
                     }
-                    let mut missing = BTreeSet::new();
-                    for previous in &self.snapshot.input_peripherals {
-                        let from_driver = ["batteryhub-", "wdbm-", "headsetcontrol-"]
-                            .iter()
-                            .any(|prefix| previous.id.starts_with(prefix));
-                        if !from_driver
-                            || inputs.devices.iter().any(|device| device.id == previous.id)
-                        {
-                            continue;
-                        }
-                        missing.insert(previous.id.clone());
-                        // A failed probe may miss a connected device for one scan. Confirm
-                        // the absence and mark any carried-over percent as a last reading.
-                        if !self.missing_driver_rows.contains(&previous.id) {
-                            let mut previous = previous.clone();
-                            if let Some(battery) = previous.battery.as_mut() {
-                                battery.stale = true;
-                            }
-                            inputs.devices.push(previous);
-                        }
-                    }
-                    self.missing_driver_rows = missing;
                     inputs
                         .devices
                         .sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
@@ -705,6 +1292,7 @@ impl ApplicationHandler<Event> for TrayApp {
                         || self.snapshot.cached_phone != cached_phone
                         || self.snapshot.inputs_hid_error != inputs.hid_error
                         || self.snapshot.audio_error != inputs.audio_error
+                        || self.diagnostic_scan.is_some()
                         || self.snapshot.inputs_checked_at == 0
                         || now.saturating_sub(self.snapshot.inputs_checked_at) >= 16
                     {
@@ -713,7 +1301,7 @@ impl ApplicationHandler<Event> for TrayApp {
                         self.snapshot.inputs_hid_error = inputs.hid_error;
                         self.snapshot.audio_error = inputs.audio_error;
                         self.snapshot.inputs_checked_at = now;
-                        let _ = self.snapshot.save();
+                        self.publish_snapshot();
                         self.update_ui();
                     }
                     self.update_detected_alerts(now);
@@ -727,18 +1315,6 @@ impl ApplicationHandler<Event> for TrayApp {
                     self.next_bluetooth = Instant::now() + Duration::from_secs(interval);
                     match result {
                         Ok(mut readings) => {
-                            let mut missing = BTreeSet::new();
-                            for previous in &self.snapshot.bluetooth {
-                                let id = previous.profile_id();
-                                if readings.iter().any(|reading| reading.profile_id() == id) {
-                                    continue;
-                                }
-                                if !self.missing_bluetooth_rows.contains(id.as_ref()) {
-                                    readings.push(previous.clone());
-                                }
-                                missing.insert(id.into_owned());
-                            }
-                            self.missing_bluetooth_rows = missing;
                             readings.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
                             self.bluetooth_failures = 0;
                             let first_check = self.snapshot.bluetooth_checked_at == 0;
@@ -748,36 +1324,45 @@ impl ApplicationHandler<Event> for TrayApp {
                                     .event("bluetooth", "Connected-device probe responded");
                             }
                             if readings != self.snapshot.bluetooth {
-                                if self.settings.connection_alerts && !self.alerts_muted {
-                                    if let Some(notifier) = self.notifier.as_mut() {
-                                        for reading in &readings {
-                                            let Some(level) = reading.percent else {
-                                                continue;
-                                            };
-                                            if !self.snapshot.bluetooth.iter().any(|previous| {
-                                                previous.profile_id() == reading.profile_id()
-                                                    && previous.percent.is_some()
-                                            }) {
-                                                notifier.show(
-                                                    "Device connected",
-                                                    &format!("{} · {level}%", reading.name),
-                                                    true,
-                                                    self.settings.notification_sound,
-                                                );
-                                            }
-                                        }
+                                // The native probe just confirmed that these Bluetooth devices are gone.
+                                let previous = &self.snapshot.bluetooth;
+                                self.snapshot.input_peripherals.retain(|device| {
+                                    let matches = |r: &BluetoothReading| {
+                                        r.id == device.id
+                                            || device.container.as_ref().is_some_and(|key| {
+                                                r.container.as_ref() == Some(key)
+                                            })
+                                    };
+                                    device.connection()
+                                        != wireless_battery_monitor::battery::Connection::Bluetooth
+                                        || !previous.iter().any(matches)
+                                        || readings.iter().any(matches)
+                                });
+                                for device in self
+                                    .snapshot
+                                    .input_peripherals
+                                    .iter_mut()
+                                    .filter(|d| d.id.starts_with("bt-"))
+                                {
+                                    if let Some(container) = readings
+                                        .iter()
+                                        .find(|r| r.id == device.id)
+                                        .and_then(|r| r.container.clone())
+                                    {
+                                        device.container = Some(container);
                                     }
                                 }
                                 self.snapshot.bluetooth = readings;
                                 self.snapshot.bluetooth_checked_at = now;
-                                let _ = self.snapshot.save();
+                                self.publish_snapshot();
                                 self.update_ui();
                             } else if first_check
+                                || self.diagnostic_scan.is_some()
                                 || recovered
                                 || now.saturating_sub(self.snapshot.bluetooth_checked_at) >= 16
                             {
                                 self.snapshot.bluetooth_checked_at = now;
-                                let _ = self.snapshot.save();
+                                self.publish_snapshot();
                                 self.update_ui();
                             }
                         }
@@ -786,14 +1371,14 @@ impl ApplicationHandler<Event> for TrayApp {
                             let message = error.to_string();
                             if self.snapshot.bluetooth_error.as_deref() != Some(message.as_str()) {
                                 self.snapshot.bluetooth_error = Some(message);
-                                let _ = self.snapshot.save();
+                                self.publish_snapshot();
                             }
                             if self.bluetooth_failures == 1 {
                                 let _ = Log::Monitor.event("bluetooth", &error.to_string());
                             }
                             if self.bluetooth_failures >= 2 && !self.snapshot.bluetooth.is_empty() {
                                 self.snapshot.bluetooth.clear();
-                                let _ = self.snapshot.save();
+                                self.publish_snapshot();
                                 self.update_ui();
                             }
                         }
@@ -811,28 +1396,79 @@ impl ApplicationHandler<Event> for TrayApp {
                     self.next_due[kind.index()] = Instant::now();
                     self.refresh.set_enabled(!self.pending.iter().any(|v| *v));
                 }
-                if self.quitting && !self.pending.iter().any(|v| *v) {
-                    event_loop.exit();
-                }
             }
         }
+        self.finish_diagnostic_scan();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.next_settings {
             self.refresh_settings(now);
+            if !self.suspended
+                && (self.settings.independent_displays || self.settings.taskbar_system_usage)
+            {
+                let readings = widget_readings(&self.settings, &self.snapshot, unix_now());
+                self.update_widget_surfaces(&readings);
+            }
         }
         let mut next = self.next_settings;
+        for slot in 0..self.vibration_until.len() {
+            if let Some(due) = self.vibration_until[slot] {
+                if now >= due || self.alerts_muted || !self.settings.controller_vibration {
+                    self.set_controller_vibration(slot, false);
+                } else {
+                    next = next.min(due);
+                }
+            }
+        }
+        if let Some(due) = self.menu_due {
+            if now >= due && !crate::runtime::in_menu_mode() {
+                self.menu_due = None;
+                while let Some(event) = self.pending_menu.pop_front() {
+                    self.apply_menu(event_loop, event);
+                    if self.quitting {
+                        break;
+                    }
+                }
+            } else {
+                next = next.min(if now < due { due } else { now + MENU_SETTLE });
+            }
+        }
+        if self.quitting {
+            return;
+        }
+        if self.fallback_update_deferred
+            && self.menu_due.is_none()
+            && !crate::runtime::in_menu_mode()
+        {
+            let readings = widget_readings(&self.settings, &self.snapshot, unix_now());
+            self.update_fallback_icons(readings_for_display(&readings, &self.settings, false));
+        }
+        if let Some(due) = self.device_change_due {
+            if now >= due {
+                self.rescan_windows_inputs = self.inputs_pending;
+                self.refresh_now();
+            } else {
+                next = next.min(due);
+            }
+        }
+        if self.rescan_windows_inputs && !self.windows_inputs_pending {
+            if self.inputs_pending && self.rescan_inputs && !self.quitting && !self.suspended {
+                self.request_windows_inputs();
+            } else {
+                self.rescan_windows_inputs = false;
+            }
+        }
         if !self.bluetooth_pending && !self.quitting && !self.suspended {
-            if now >= self.next_bluetooth {
+            if self.rescan_bluetooth || now >= self.next_bluetooth {
                 self.request_bluetooth();
             } else {
                 next = next.min(self.next_bluetooth);
             }
         }
         if !self.inputs_pending && !self.quitting && !self.suspended {
-            if now >= self.next_inputs {
+            if self.rescan_inputs || now >= self.next_inputs {
                 self.request_inputs();
             } else {
                 next = next.min(self.next_inputs);
@@ -841,13 +1477,14 @@ impl ApplicationHandler<Event> for TrayApp {
         for kind in DeviceKind::ALL {
             let index = kind.index();
             if !self.pending[index] && !self.quitting && !self.suspended {
-                if now >= self.next_due[index] {
+                if self.rescan_built_in[index] || now >= self.next_due[index] {
                     self.request(kind);
                 } else {
                     next = next.min(self.next_due[index]);
                 }
             }
         }
+        self.finish_diagnostic_scan();
         event_loop.set_control_flow(ControlFlow::WaitUntil(next));
     }
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}

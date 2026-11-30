@@ -48,8 +48,9 @@ fn poll_wgi(ctx: &mut PollContext) -> (usize, usize) {
         if name.is_empty() {
             name = "Xbox controller".into();
         }
-        if vid == 0x3537 {
-            name = "GameSir controller".into();
+        let model: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+        if model.to_ascii_lowercase().contains("gamesirg7se") {
+            continue;
         }
         let s = DeviceStatus {
             key: format!("xbox:{}:{}", hex4(pid), i),

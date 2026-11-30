@@ -135,13 +135,26 @@ mappings.append(["Progress", "Bar", "SetProgress", "Progress"])
 event("Progress", "Cancel", "SpawnDialog", "ConfirmCancel")
 
 dialog("Completed", "Setup complete", "GearDot Setup finished successfully.", (finish,),
-       extra=(("Launch", "CheckBox", 18, 104, 160, 18, 3, "LAUNCHGEARDOT", "Launch GearDot"),),
+       extra=(
+           ("Launch", "CheckBox", 18, 104, 160, 18, 3, "LAUNCHGEARDOT", "Launch GearDot"),
+           ("Details", "PushButton", 18, 139, 80, 20, 3, "", "Show details"),
+           ("OpenLog", "PushButton", 106, 139, 80, 20, 3, "", "Open log"),
+       ),
        cancel="Finish")
 conditions += [["Completed", "Launch", "Hide", "Installed"],
-               ["Completed", "Launch", "Show", "NOT Installed"]]
+               ["Completed", "Launch", "Show", "NOT Installed"],
+               ["Completed", "OpenLog", "Disable", "NOT MsiLogFileLocation"]]
+event("Completed", "Details", "SpawnDialog", "SetupDetails")
+event("Completed", "OpenLog", "DoAction", "OpenSetupLog", condition="MsiLogFileLocation")
 event("Completed", "Finish", "DoAction", "LaunchGearDot", 1,
       "NOT Installed AND LAUNCHGEARDOT = 1")
 event("Completed", "Finish", "EndDialog", "Return", 2)
+dialog("SetupDetails", "Setup details",
+       "GearDot [ProductVersion]. Windows Installer completed the requested operation.",
+       (("Close", "Close", 302, 60),),
+       extra=(("Location", "Text", 18, 102, 344, 64, 3, "", "Program folder: [INSTALLFOLDER]"),),
+       cancel="Close")
+event("SetupDetails", "Close", "EndDialog", "Return")
 dialog("SetupFailed", "Setup could not finish",
        "Windows Installer could not complete the operation.", (finish,), cancel="Finish")
 event("SetupFailed", "Finish", "EndDialog", "Exit")
@@ -187,6 +200,12 @@ if os.name == "nt":
     raise SystemExit
 
 args = [options.msibuild, msi]
+# wixl does not author executable custom actions for a working directory.
+actions = subprocess.check_output([options.msiinfo, "export", msi, "CustomAction"], text=True)
+if not any(row.startswith("OpenSetupLog\t") for row in actions.splitlines()[3:]):
+    args += ["-q", "INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) "
+                   "VALUES ('OpenSetupLog', 226, 'TARGETDIR', "
+                   "'\"[SystemFolder]notepad.exe\" \"[MsiLogFileLocation]\"')"]
 upgrade = subprocess.check_output([options.msiinfo, "export", msi, "Upgrade"], text=True)
 headers, types, keys, *rows = upgrade.splitlines()
 upgrade_rows = [row.split("\t") for row in rows if row]

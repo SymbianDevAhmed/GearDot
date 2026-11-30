@@ -11,7 +11,7 @@ use std::{
 
 const RETENTION: u64 = 48 * 3600;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Sample {
     pub at: u64,
     pub percent: u8,
@@ -182,56 +182,211 @@ impl BatteryHistory {
 
     /// Fit a linear regression to recent uninterrupted falling samples, not just endpoints.
     pub fn hours_remaining(&self, now: u64) -> Option<f64> {
-        let last = self.latest()?;
-        if last.charging == Some(true) || now < last.at || now - last.at > 180 {
-            return None;
+        estimate_hours(&self.samples, now)
+    }
+}
+
+pub fn estimate_hours(samples: &[Sample], now: u64) -> Option<f64> {
+    let last = *samples.last()?;
+    if last.charging == Some(true) || now < last.at || now - last.at > 180 {
+        return None;
+    }
+    let mut segment = vec![last];
+    for older in samples.iter().rev().skip(1) {
+        let newer = *segment.last()?;
+        if older.charging == Some(true)
+            || newer.at - older.at > 600
+            || newer.percent > older.percent.saturating_add(2)
+            || last.at - older.at > 12 * 3600
+        {
+            break;
         }
-        let mut segment = vec![last];
-        for older in self.samples.iter().rev().skip(1) {
-            let newer = *segment.last()?;
-            if older.charging == Some(true)
-                || newer.at - older.at > 600
-                || newer.percent > older.percent.saturating_add(2)
-                || last.at - older.at > 12 * 3600
-            {
-                break;
+        segment.push(*older);
+    }
+    let first = *segment.last()?;
+    let duration = last.at - first.at;
+    if segment.len() < 4 || duration < 7200 || first.percent < last.percent.saturating_add(4) {
+        return None;
+    }
+    let n = segment.len() as f64;
+    let (sum_x, sum_y, sum_xy, sum_x2) =
+        segment
+            .iter()
+            .fold((0.0, 0.0, 0.0, 0.0), |(sx, sy, sxy, sxx), sample| {
+                let x = (sample.at - first.at) as f64 / 3600.0;
+                let y = f64::from(sample.percent);
+                (sx + x, sy + y, sxy + x * y, sxx + x * x)
+            });
+    let denominator = n * sum_x2 - sum_x * sum_x;
+    if denominator <= f64::EPSILON {
+        return None;
+    }
+    let rate = -(n * sum_xy - sum_x * sum_y) / denominator;
+    if rate <= 0.0 {
+        return None;
+    }
+    let hours = f64::from(last.percent) / rate;
+    if hours.is_finite() && hours <= 48.0 {
+        Some(hours)
+    } else {
+        None
+    }
+}
+
+/// Estimates charge time from a recent, uninterrupted charging segment.
+pub fn minutes_until_full(samples: &[Sample], now: u64) -> Option<u64> {
+    let last = samples.last()?;
+    if last.charging != Some(true) || last.percent >= 100 || now.checked_sub(last.at)? > 180 {
+        return None;
+    }
+    let mut previous = last;
+    let mut count = 1;
+    for sample in samples[..samples.len() - 1].iter().rev() {
+        if sample.charging != Some(true)
+            || previous.at.checked_sub(sample.at)? > 600
+            || last.at.checked_sub(sample.at)? > 30 * 60
+            || sample.percent > previous.percent.saturating_add(1)
+        {
+            break;
+        }
+        previous = sample;
+        count += 1;
+    }
+    let elapsed = last.at.checked_sub(previous.at)?;
+    let gained = u64::from(last.percent.checked_sub(previous.percent)?);
+    if count < 4 || elapsed < 300 || gained < 3 {
+        return None;
+    }
+    let minutes = (u64::from(100 - last.percent) * elapsed).div_ceil(gained * 60);
+    (minutes <= 24 * 60).then_some(minutes)
+}
+
+const HISTORY_FILE: &str = "device-history.json";
+const WEEK: u64 = 7 * 24 * 3600;
+const MAX_SAMPLES: usize = 10_081;
+const MAX_DEVICES: usize = 64;
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+pub struct DeviceHistory {
+    samples: std::collections::BTreeMap<String, Vec<Sample>>,
+    #[serde(skip)]
+    saved_at: u64,
+    #[serde(skip)]
+    dirty: bool,
+}
+
+impl DeviceHistory {
+    pub fn load(now: u64) -> Self {
+        let mut history: Self = data_dir()
+            .ok()
+            .and_then(|dir| fs::File::open(dir.join(HISTORY_FILE)).ok())
+            .and_then(|file| {
+                use io::Read;
+                serde_json::from_reader(file.take(64 * 1024 * 1024)).ok()
+            })
+            .unwrap_or_default();
+        history.prune(now);
+        history
+    }
+
+    fn prune(&mut self, now: u64) {
+        self.samples.retain(|id, samples| {
+            samples.retain(|s| s.at <= now && now - s.at <= WEEK && s.percent <= 100);
+            samples.sort_by_key(|sample| sample.at);
+            samples.dedup_by_key(|sample| sample.at);
+            if samples.len() > MAX_SAMPLES {
+                samples.drain(..samples.len() - MAX_SAMPLES);
             }
-            segment.push(*older);
+            !id.is_empty() && id.len() <= 64 && !samples.is_empty()
+        });
+        while self.samples.len() > MAX_DEVICES {
+            self.remove_oldest_device();
         }
-        let first = *segment.last()?;
-        let duration = last.at - first.at;
-        if segment.len() < 4 || duration < 7200 || first.percent < last.percent.saturating_add(4) {
-            return None;
+    }
+
+    fn remove_oldest_device(&mut self) {
+        if let Some(id) = self
+            .samples
+            .iter()
+            .min_by_key(|(_, samples)| samples.last().map_or(0, |s| s.at))
+            .map(|(id, _)| id.clone())
+        {
+            self.samples.remove(&id);
         }
-        let n = segment.len() as f64;
-        let (sum_x, sum_y, sum_xy, sum_x2) =
-            segment
-                .iter()
-                .fold((0.0, 0.0, 0.0, 0.0), |(sx, sy, sxy, sxx), sample| {
-                    let x = (sample.at - first.at) as f64 / 3600.0;
-                    let y = f64::from(sample.percent);
-                    (sx + x, sy + y, sxy + x * y, sxx + x * x)
-                });
-        let denominator = n * sum_x2 - sum_x * sum_x;
-        if denominator <= f64::EPSILON {
-            return None;
+    }
+
+    pub fn device(&self, id: &str) -> &[Sample] {
+        self.samples.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn record(&mut self, id: &str, sample: Sample, now: u64) {
+        if id.is_empty()
+            || id.len() > 64
+            || id.starts_with("xinput-")
+            || sample.percent > 100
+            || sample.at == 0
+            || sample.at > now
+            || now - sample.at > 180
+        {
+            return;
         }
-        let rate = -(n * sum_xy - sum_x * sum_y) / denominator;
-        if rate <= 0.0 {
-            return None;
+        if !self.samples.contains_key(id) && self.samples.len() >= MAX_DEVICES {
+            self.remove_oldest_device();
         }
-        let hours = f64::from(last.percent) / rate;
-        if hours.is_finite() && hours <= 48.0 {
-            Some(hours)
-        } else {
-            None
+        let samples = self.samples.entry(id.to_owned()).or_default();
+        if samples.last().is_some_and(|previous| {
+            let elapsed = sample.at.saturating_sub(previous.at);
+            elapsed < 60
+                || (elapsed < 600
+                    && previous.percent == sample.percent
+                    && previous.charging == sample.charging)
+        }) {
+            return;
         }
+        samples.push(sample);
+        self.dirty = true;
+    }
+
+    pub fn flush(&mut self, now: u64, force: bool) -> io::Result<()> {
+        if self.dirty && (force || now.saturating_sub(self.saved_at) >= 60) {
+            self.prune(now);
+            crate::preferences::write_json(HISTORY_FILE, self)?;
+            self.saved_at = now;
+            self.dirty = false;
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracked_history_rejects_stale_samples_and_retains_recent_changes() {
+        let mut history = DeviceHistory::default();
+        let sample = |at, percent| Sample {
+            at,
+            percent,
+            millivolts: 0,
+            charging: None,
+        };
+        history.record("mouse", sample(100, 80), 300);
+        assert!(history.device("mouse").is_empty());
+        history.record("mouse", sample(300, 80), 300);
+        history.record("mouse", sample(330, 79), 330);
+        history.record("mouse", sample(360, 79), 360);
+        assert_eq!(
+            history
+                .device("mouse")
+                .iter()
+                .map(|s| s.percent)
+                .collect::<Vec<_>>(),
+            [80, 79]
+        );
+        history.prune(WEEK + 301);
+        assert_eq!(history.device("mouse")[0].percent, 79);
+    }
 
     #[test]
     fn estimates_only_from_sustained_discharge() {
@@ -264,6 +419,22 @@ mod tests {
                 net_change: -24
             })
         );
+    }
+
+    #[test]
+    fn estimates_time_to_full_only_from_a_recent_charging_segment() {
+        let mut samples: Vec<_> = (0..4)
+            .map(|i| Sample {
+                at: 100 + 120 * i,
+                percent: 82 + 2 * i as u8,
+                millivolts: 0,
+                charging: Some(true),
+            })
+            .collect();
+        assert_eq!(minutes_until_full(&samples, 460), Some(12));
+        assert_eq!(minutes_until_full(&samples, 641), None);
+        samples[1].charging = Some(false);
+        assert_eq!(minutes_until_full(&samples, 460), None);
     }
 
     #[test]

@@ -1,5 +1,79 @@
 # Changelog
 
+## 1.1.0
+
+- Add a dedicated Earbuds page with separate left, right and case levels, an overall fallback, shared pinning and Bluetooth disconnect.
+- Add experimental FreeBuds Pro 4 and Pro 5 batteries and noise modes. Expand battery coverage for Huawei FreeArc, FreeBuds 6i, Soundcore Life P2 Mini and K20i. Label stepped Apple and Soundcore percentages as estimates.
+- Expand the VXE MAD R series coverage and add readers and HID endpoints for the models listed in the compatibility guide.
+- Combine verified duplicate device identities and support alternate connections through automatic matching or manual linking.
+- Add independent display settings, optional CPU/GPU/RAM indicators and HID battery calibration.
+- Add pin controls, improve charging visibility, compact Settings and add adjustable hover animation for the edge slider.
+- Update the README, compatibility guides and app screenshots.
+
+## 1.0.11 test build
+
+- Make the notification-area battery badge easier to read and use larger, bolder device labels.
+- Close the details window when leaving GearDot and stop waiting on unfinished battery probes.
+
+## 1.0.10 test build
+
+- Handle widget commands separately from left clicks and wait for notification menus to close before changing tray icons.
+- Retry missing tray registration and device snapshot writes, and share battery freshness rules between the widget and Devices.
+
+## 1.0.9 test build
+
+- Open Devices or Settings as selected from the taskbar or tray, including when the window is already open.
+- Keep a GearDot battery indicator on the taskbar while the monitor is waiting for readings. Keep Diagnostics accessible from the Devices empty state.
+
+## 1.0.8 test build
+
+- Put all three diagnostic actions on one row and show scan progress and results inside Device checks.
+- Keep feedback with the page and section that produced it, including Backup export and restore.
+
+## 1.0.7 test build
+
+- Give the taskbar strip a continuous click area that resizes with the readings, and give battery tray icons the GearDot menu when the strip cannot fit.
+- Separate taskbar and screen-edge slider display, size, and charging-animation settings.
+- Match buttons across GearDot to the selected theme and group temporary-mute and diagnostic actions for easier scanning.
+
+## 1.0.6 test build
+
+- Change taskbar layouts, connection icons and the optional battery background from the tray Widget menu.
+- Group Quick Controls, Diagnostics and Backup actions into readable sections. Move Backup between Settings and About.
+- Show operation details and offer to open the installation log from the setup completion screen.
+
+## 1.0.5 test build
+
+- Draw a pencil icon for device actions.
+- Move battery history recording and log access to Diagnostics.
+- Add a Backup page with export and explicit restore controls.
+
+## 1.0.4 test build
+
+- Add automatic, compact-ring and native-tray taskbar modes.
+- Link two recently detected connection profiles, and unlink them from the device menu.
+- Show reported earbud and charging-case readings on device cards, in the edge hover, and in diagnostics.
+- Record optional local battery history and display a discharge estimate after sufficient readings.
+- Add 34 catalogue IDs and extend the read-only CompX and ROCCAT readers.
+
+## 1.0.3 test build
+
+- Expand the Windows device catalogue with 136 USB IDs for supported devices and receivers.
+- Distinguish known wired USB IDs from receiver IDs and preserve descriptive Windows audio names.
+- Use the earbuds glyph for recognised earbuds connected by Bluetooth or receiver.
+
+## 1.0.2 test build
+
+- Use Windows HID bus and parent devices to classify connections.
+- Keep useful Windows names and leave ambiguous battery readings unassigned.
+- Add verified connection metadata for selected cable and receiver IDs.
+
+## 1.0.1 test build
+
+- Do not publish unconfirmed gamepad battery reports as separate devices.
+- Keep confirmed wired, Bluetooth and receiver connections distinct from generic wireless reports.
+- Expand supported controller and peripheral readers, and detect the Redragon G821 Tophis by its reported model name.
+
 ## 1.0.0
 
 - Show battery readings for supported mice, keyboards, headsets, earbuds, and controllers.

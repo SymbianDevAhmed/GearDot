@@ -2,6 +2,7 @@
 use std::{
     mem::zeroed,
     ptr::{null, null_mut},
+    time::Instant,
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -9,10 +10,12 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::*,
 };
-use wireless_battery_monitor::palette::Rgb;
+use wireless_battery_monitor::{edge_motion::detail_progress, palette::Rgb};
 
 #[derive(PartialEq, Eq)]
 pub struct Card {
+    pub id: String,
+    pub slide_offset: i32,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -29,6 +32,10 @@ pub struct Card {
 pub struct Hover {
     hwnd: HWND,
     card: Box<Option<Card>>,
+    target: Option<(String, Instant)>,
+    closing: Option<(Instant, f32)>,
+    progress: f32,
+    geometry: Option<(i32, i32, i32, u32)>,
 }
 
 impl Default for Hover {
@@ -36,6 +43,10 @@ impl Default for Hover {
         Self {
             hwnd: null_mut(),
             card: Box::new(None),
+            target: None,
+            closing: None,
+            progress: 0.0,
+            geometry: None,
         }
     }
 }
@@ -49,6 +60,9 @@ fn colour((r, g, b): Rgb) -> u32 {
 
 impl Hover {
     pub fn hide(&mut self) {
+        self.target = None;
+        self.closing = None;
+        self.progress = 0.0;
         if self.card.take().is_some() {
             unsafe {
                 ShowWindow(self.hwnd, SW_HIDE);
@@ -56,8 +70,44 @@ impl Hover {
         }
     }
 
-    pub fn show(&mut self, owner: HWND, card: Card) {
-        if self.card.as_ref().as_ref() == Some(&card) {
+    pub fn dismiss(&mut self, duration_ms: u16) {
+        self.target = None;
+        let Some(card) = self.card.as_ref().as_ref() else {
+            return;
+        };
+        let (start, from) = *self.closing.get_or_insert((Instant::now(), self.progress));
+        let progress = from * (1.0 - detail_progress(start.elapsed(), 0, duration_ms));
+        if progress <= 0.01 {
+            self.hide();
+            return;
+        }
+        unsafe {
+            self.position(
+                progress,
+                (
+                    card.x,
+                    card.y,
+                    card.width,
+                    card.height,
+                    card.dpi,
+                    card.slide_offset,
+                ),
+            );
+        }
+    }
+
+    pub fn show(&mut self, owner: HWND, card: Card, delay_ms: u16, duration_ms: u16) {
+        if self.target.as_ref().is_none_or(|(id, _)| id != &card.id) {
+            self.hide();
+            self.target = Some((card.id.clone(), Instant::now()));
+        }
+        let elapsed = self.target.as_ref().unwrap().1.elapsed();
+        let progress = detail_progress(elapsed, delay_ms, duration_ms);
+        if progress <= 0.01 {
+            return;
+        }
+        let changed = self.card.as_ref().as_ref() != Some(&card);
+        if !changed && self.progress == progress {
             return;
         }
         unsafe {
@@ -92,33 +142,66 @@ impl Hover {
                 if self.hwnd.is_null() {
                     return;
                 }
-                SetLayeredWindowAttributes(self.hwnd, 0, 255, LWA_ALPHA);
+                self.geometry = None;
             }
-            let (x, y, width, height, dpi) = (card.x, card.y, card.width, card.height, card.dpi);
-            if self
-                .card
-                .as_ref()
-                .as_ref()
-                .is_none_or(|old| old.dpi != dpi || old.width != width || old.height != height)
-            {
-                let radius = (16 * dpi as i32 / 96).max(2);
-                let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
-                if !region.is_null() && SetWindowRgn(self.hwnd, region, 0) == 0 {
+            let position = (
+                card.x,
+                card.y,
+                card.width,
+                card.height,
+                card.dpi,
+                card.slide_offset,
+            );
+            *self.card = Some(card);
+            self.position(progress, position);
+            if changed {
+                InvalidateRect(self.hwnd, null(), 0);
+            }
+        }
+    }
+
+    unsafe fn position(
+        &mut self,
+        progress: f32,
+        (x, y, width, height, dpi, slide): (i32, i32, i32, i32, u32, i32),
+    ) {
+        let offset = (slide as f32 * (1.0 - progress)).round() as i32;
+        let geometry = (width, height, offset, dpi);
+        if self.geometry != Some(geometry) {
+            let radius = (16 * dpi as i32 / 96).max(2);
+            let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
+            if !region.is_null() {
+                if offset != 0 {
+                    // Keep the animated card on its side of the strip, even at the first frame.
+                    let clip =
+                        CreateRectRgn((-offset).max(0), 0, width + 1 - offset.max(0), height + 1);
+                    if !clip.is_null() {
+                        CombineRgn(region, region, clip, RGN_AND);
+                        DeleteObject(clip);
+                    }
+                }
+                if SetWindowRgn(self.hwnd, region, 1) == 0 {
                     DeleteObject(region);
                 }
             }
-            *self.card = Some(card);
-            SetWindowPos(
-                self.hwnd,
-                HWND_TOPMOST,
-                x,
-                y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            InvalidateRect(self.hwnd, null(), 0);
+            self.geometry = Some(geometry);
         }
+        SetLayeredWindowAttributes(
+            self.hwnd,
+            0,
+            (255.0 * (progress * 2.5).min(1.0)).round() as u8,
+            LWA_ALPHA,
+        );
+        SetWindowPos(
+            self.hwnd,
+            HWND_TOPMOST,
+            x + offset,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        self.progress = progress;
     }
 }
 

@@ -1,8 +1,9 @@
 //! Normalize readings from vendor backends before matching the Windows device list.
 use serde::{Deserialize, Serialize};
+use wireless_battery_monitor::battery::Connection;
 use wireless_battery_monitor::preferences::{
-    local_id, normalized_device_name, CachedPhoneBattery, InputBattery, InputCharge, InputKind,
-    InputPeripheral, InputStatus,
+    local_id, normalized_device_name, CachedPhoneBattery, EarbudBatteries, InputBattery,
+    InputCharge, InputKind, InputPeripheral, InputStatus, PartBattery,
 };
 
 #[derive(Default, Deserialize, Serialize)]
@@ -10,9 +11,11 @@ use wireless_battery_monitor::preferences::{
 struct Reading {
     key: String,
     name: String,
+    container: Option<String>,
     via: String,
     kind: String,
     level: String,
+    detail: String,
     #[serde(default = "missing_percent")]
     percent: i32,
     charging: bool,
@@ -22,15 +25,54 @@ struct Reading {
     millivolts: i32,
     vid: u16,
     pid: u16,
+    earbuds: Option<EarbudBatteries>,
 }
 
 fn missing_percent() -> i32 {
     -1
 }
 
+// The shipped C++ probe exposes the known earbud drivers' component readings in
+// its detail field. Only accept complete, labelled percentages from that probe.
+fn legacy_earbuds(key: &str, detail: &str) -> Option<EarbudBatteries> {
+    if !matches!(
+        key.split_once(':')?.0,
+        "inzone" | "galaxybuds" | "nothingear" | "bt" | "airpods"
+    ) {
+        return None;
+    }
+    let mut parts = EarbudBatteries::default();
+    for part in detail.split(',') {
+        let Some((label, value)) = part.trim().split_once(' ') else {
+            continue;
+        };
+        let Some((percent, tail)) = value.split_once('%') else {
+            continue;
+        };
+        let tail = tail.trim();
+        if !matches!(tail, "" | "⚡") {
+            continue;
+        }
+        let Some(reading) = percent
+            .parse()
+            .ok()
+            .and_then(|level| PartBattery::from_report(level, tail == "⚡"))
+        else {
+            continue;
+        };
+        match label {
+            "L" => parts.left = Some(reading),
+            "R" => parts.right = Some(reading),
+            "case" => parts.case = Some(reading),
+            _ => {}
+        }
+    }
+    (parts != EarbudBatteries::default()).then_some(parts)
+}
+
 impl Reading {
     fn into_device(self, provider: &str) -> Option<InputPeripheral> {
-        if !self.connected || self.asleep || self.key.is_empty() || self.name.trim().is_empty() {
+        if !self.connected || self.key.is_empty() || self.name.trim().is_empty() {
             return None;
         }
         let kind = match self.kind.as_str() {
@@ -59,20 +101,48 @@ impl Reading {
             InputStatus::Receiver
         } else if via.contains("usb") || via.contains("wired") {
             InputStatus::Usb
+        } else if via.contains("wireless") {
+            InputStatus::Wireless
         } else {
             InputStatus::Unknown
         };
-        let status = match self.level.trim().to_ascii_lowercase().as_str() {
-            "empty" | "critical" => InputStatus::Empty,
-            "low" => InputStatus::Low,
-            "medium" | "good" => InputStatus::Medium,
-            "full" => InputStatus::Full,
-            _ => connection,
+        let status = if self.asleep {
+            InputStatus::Asleep
+        } else {
+            match self.level.trim().to_ascii_lowercase().as_str() {
+                "empty" | "critical" => InputStatus::Empty,
+                "low" => InputStatus::Low,
+                "medium" | "good" => InputStatus::Medium,
+                "full" => InputStatus::Full,
+                _ => connection,
+            }
         };
+        // Apple proximity advertisements encode each level in ten-point steps.
+        let stepped_battery = self.key.starts_with("airpods:");
+        let mut earbuds = self.earbuds.or_else(|| {
+            if provider != "wdbm-" || kind != InputKind::Headset {
+                return None;
+            }
+            if stepped_battery {
+                // The legacy Apple driver appends components to the transport label.
+                let (_, components) = self.via.split_once(" · ")?;
+                legacy_earbuds(&self.key, &components.replace("  ", ","))
+            } else {
+                legacy_earbuds(&self.key, &self.detail)
+            }
+        });
+        if let Some(parts) = earbuds.as_mut().filter(|_| stepped_battery) {
+            for part in [&mut parts.left, &mut parts.right, &mut parts.case]
+                .into_iter()
+                .flatten()
+            {
+                part.estimated = true;
+            }
+        }
         let battery = u8::try_from(self.percent)
             .ok()
             .filter(|value| *value <= 100)
-            .filter(|_| status.level_label().is_none())
+            .filter(|_| !self.asleep && status.level_label().is_none())
             .map(|percent| InputBattery {
                 percent,
                 charge: if self.full {
@@ -82,11 +152,19 @@ impl Reading {
                 } else {
                     InputCharge::Discharging
                 },
-                estimated: self.millivolts > 0,
+                estimated: self.millivolts > 0
+                    || stepped_battery
+                    || earbuds.is_some_and(|parts| {
+                        [parts.left, parts.right, parts.case]
+                            .into_iter()
+                            .flatten()
+                            .any(|part| part.estimated)
+                    }),
                 checked_at: 0,
                 stale: false,
             });
-        if battery.is_none() && status.level_label().is_none() {
+        if !self.asleep && battery.is_none() && status.level_label().is_none() && earbuds.is_none()
+        {
             return None;
         }
         let id = self
@@ -97,10 +175,30 @@ impl Reading {
                 kind == InputKind::Gamepad && *ty == "0" && matches!(*slot, "0" | "1" | "2" | "3")
             })
             .map_or_else(
-                || local_id(provider, self.key.as_bytes()),
+                || {
+                    let bluetooth_id = (connection == InputStatus::Bluetooth)
+                        .then(|| self.key.split_once(':'))
+                        .flatten()
+                        .filter(|(prefix, address)| {
+                            matches!(*prefix, "moto" | "baseus" | "bt" | "bluetooth")
+                                && address.len() == 12
+                        })
+                        .and_then(|(_, address)| u64::from_str_radix(address, 16).ok())
+                        .filter(|address| *address != 0)
+                        .map(|address| local_id("bt-", &address.to_le_bytes()));
+                    bluetooth_id.unwrap_or_else(|| local_id(provider, self.key.as_bytes()))
+                },
                 |(slot, _)| format!("xinput-{slot}"),
             );
+        let container = self
+            .key
+            .strip_prefix("bt:")
+            .filter(|_| connection == InputStatus::Bluetooth)
+            .and_then(wireless_battery_monitor::preferences::device_container_from_guid)
+            .or(self.container);
         Some(InputPeripheral {
+            container,
+            earbuds,
             id,
             name: self
                 .name
@@ -110,7 +208,8 @@ impl Reading {
                 .collect(),
             kind,
             status,
-            connection_override: status.level_label().map(|_| connection.connection()),
+            connection_override: (self.asleep || status.level_label().is_some())
+                .then(|| connection.connection()),
             usb_ids: (self.vid != 0 && self.pid != 0).then_some((self.vid, self.pid)),
             battery,
         })
@@ -123,47 +222,185 @@ pub fn same_named_device(left: &InputPeripheral, right: &InputPeripheral) -> boo
         && !normalized_device_name(&left.name).is_empty()
         && normalized_device_name(&left.name) == normalized_device_name(&right.name)
         && match (left.usb_ids, right.usb_ids) {
-            (Some(a), Some(b)) => a == b,
+            (Some(a), Some(b)) => {
+                a == b
+                    && (left.connection() == right.connection()
+                        || left.connection() == Connection::Unknown
+                        || right.connection() == Connection::Unknown)
+            }
             _ => left.connection() == right.connection(),
         }
+}
+
+/// Show new Windows endpoints while vendor battery readers finish.
+#[cfg(any(windows, test))]
+pub fn add_new_windows_inputs(
+    current: &mut Vec<InputPeripheral>,
+    devices: Vec<InputPeripheral>,
+) -> bool {
+    let start = current.len();
+    for device in devices {
+        if device.id.starts_with("xinput-")
+            || current.iter().any(|old| {
+                old.id == device.id
+                    || (["batteryhub-", "wdbm-", "headsetcontrol-"]
+                        .iter()
+                        .any(|prefix| old.id.starts_with(prefix))
+                        && (same_named_device(old, &device)
+                            || (old.kind == device.kind
+                                && old.usb_ids.is_some()
+                                && old.usb_ids == device.usb_ids)))
+            })
+        {
+            continue;
+        }
+        current.push(device);
+    }
+    current.len() != start
 }
 
 fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &str) {
     let entries: Vec<_> = readings
         .into_iter()
-        .filter_map(|r| r.into_device(provider))
+        .filter_map(|r| {
+            // RawGameController's battery report does not identify the transport.
+            let ambiguous_controller =
+                r.kind == "gamepad" && (r.key.starts_with("xbox:") || r.key.starts_with("xinput:"));
+            Some((r.into_device(provider)?, ambiguous_controller))
+        })
         .collect();
-    // Compare only to the prior source. Preserve two identical devices reported by one reader.
-    let prior = devices.len();
-    let mut claimed = vec![false; prior];
-    for new in entries {
-        let mut candidates = devices[..prior].iter().enumerate().filter(|(index, old)| {
-            !claimed[*index]
-                && (old.id == new.id
-                    || same_named_device(old, &new)
-                    || (old.kind == new.kind
-                        && old.usb_ids.is_some()
-                        && old.usb_ids == new.usb_ids
-                        && (provider == "headsetcontrol-"
-                            || (old.battery.is_none() && old.status.level_label().is_none()))))
-        });
-        if let Some((index, _)) = candidates.next().filter(|_| candidates.next().is_none()) {
+    // Resolve against a snapshot so scan order cannot assign a reading to
+    // one of several indistinguishable devices.
+    let prior = devices.clone();
+    let matches = |old: &InputPeripheral, new: &InputPeripheral| {
+        if old.id == new.id {
+            return 4;
+        }
+        if let (Some(old_key), Some(new_key)) = (&old.container, &new.container) {
+            if old_key == new_key
+                && old.connection() == Connection::Bluetooth
+                && new.connection() == Connection::Bluetooth
+            {
+                return 3;
+            }
+            if old_key != new_key {
+                return 0;
+            }
+        }
+        if old.kind != new.kind
+            || matches!(
+                (old.connection(), new.connection()),
+                (
+                    Connection::Bluetooth,
+                    Connection::Usb | Connection::Dongle | Connection::Wired
+                ) | (
+                    Connection::Usb | Connection::Dongle | Connection::Wired,
+                    Connection::Bluetooth
+                )
+            )
+        {
+            return 0;
+        }
+        if same_named_device(old, new) {
+            2
+        } else if old.usb_ids.is_some()
+            && old.usb_ids == new.usb_ids
+            && (old.battery.is_none() || provider == "headsetcontrol-")
+        {
+            1
+        } else {
+            0
+        }
+    };
+    let mut claimed = vec![false; prior.len()];
+    for (row, (new, ambiguous_controller)) in entries.iter().enumerate() {
+        let connection = new.connection();
+        let strength = prior.iter().map(|old| matches(old, new)).max().unwrap_or(0);
+        let mut candidates = prior
+            .iter()
+            .enumerate()
+            .filter(|(_, old)| strength > 0 && matches(old, new) == strength);
+        let candidate = candidates
+            .next()
+            .filter(|_| candidates.next().is_none())
+            .filter(|(index, old)| {
+                !claimed[*index]
+                    && !entries.iter().enumerate().any(|(other, (reading, _))| {
+                        other != row && matches(old, reading) >= strength
+                    })
+            });
+        if let Some((index, _)) = candidate {
             claimed[index] = true;
+            if devices[index].container.is_none() {
+                devices[index].container.clone_from(&new.container);
+            }
+            if devices[index].kind == InputKind::Other {
+                devices[index].kind = new.kind;
+            }
             if devices[index].status != InputStatus::WiredOnly
+                && (devices[index].earbuds.is_none()
+                    || (matches!(provider, "huawei-" | "soundcore-") && new.earbuds.is_some()))
+            {
+                devices[index].earbuds = new.earbuds;
+            }
+            if devices[index].status != InputStatus::WiredOnly
+                && !(devices[index].status == InputStatus::Wired && new.id.starts_with("xinput-"))
+                && (!ambiguous_controller
+                    || matches!(
+                        devices[index].connection(),
+                        Connection::Bluetooth | Connection::Dongle | Connection::Wireless
+                    ))
                 && devices[index].battery.is_none()
                 && (new.battery.is_some() || devices[index].status.level_label().is_none())
             {
                 devices[index].battery = new.battery;
-                if devices[index].usb_ids.is_some() && devices[index].usb_ids == new.usb_ids {
-                    devices[index].name = new.name;
+                if !ambiguous_controller
+                    && devices[index].usb_ids.is_some()
+                    && devices[index].usb_ids == new.usb_ids
+                {
+                    // Keep a useful Windows name, including user-visible aliases.
+                    let name = devices[index].name.to_ascii_lowercase();
+                    if [
+                        "usb mouse",
+                        "usb keyboard",
+                        "usb controller",
+                        "xinput controller",
+                    ]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+                    {
+                        devices[index].name.clone_from(&new.name);
+                    }
                 }
+                let observed = devices[index].connection();
                 if new.status != InputStatus::Unknown {
                     devices[index].status = new.status;
-                    devices[index].connection_override = new.connection_override;
+                    devices[index].connection_override = Some(match (observed, connection) {
+                        (connection, Connection::Unknown | Connection::Wireless)
+                            if connection != Connection::Unknown =>
+                        {
+                            connection
+                        }
+                        (Connection::Wired, Connection::Usb) => Connection::Wired,
+                        (_, connection) => connection,
+                    });
                 }
             }
-        } else {
-            devices.push(new);
+        } else if !ambiguous_controller
+            && (strength == 0
+                || strength == 1
+                    && entries
+                        .iter()
+                        .filter(|(other, _)| other.usb_ids == new.usb_ids && other.kind == new.kind)
+                        .count()
+                        > prior
+                            .iter()
+                            .filter(|old| old.usb_ids == new.usb_ids && old.kind == new.kind)
+                            .count()
+                    && matches!(connection, Connection::Dongle)
+                    && !prior.iter().any(|old| same_named_device(old, new)))
+        {
+            devices.push(new.clone());
         }
     }
 }
@@ -227,32 +464,67 @@ pub fn poll(devices: &mut Vec<InputPeripheral>) -> Option<CachedPhoneBattery> {
             "wdbm-",
         ),
     ];
-    for (path, arg, prefix) in sources {
-        match crate::bluetooth::run_probe::<Vec<Reading>>(
-            &path,
+    let read_earbuds = |arg| {
+        crate::bluetooth::run_probe::<Vec<Reading>>(
+            &exe,
             &[arg],
             Duration::from_secs(20),
-            512 * 1024,
+            128 * 1024,
             None,
-        ) {
-            Ok(mut readings) => {
-                readings.retain(|reading| {
-                    if reading.key == "phonelink" && reading.kind == "phone" {
-                        cached_phone = reading.cached_phone();
-                        return false;
-                    }
-                    true
-                });
-                let _ = wireless_battery_monitor::diagnostics::Log::Monitor
-                    .event("device driver", &format!("{prefix} responded"));
-                merge(devices, readings, prefix);
-            }
-            Err(error) => {
-                let _ = wireless_battery_monitor::diagnostics::Log::Monitor
-                    .event("device driver", &format!("{prefix}: {error}"));
+        )
+    };
+    std::thread::scope(|scope| {
+        let moto = scope.spawn(|| read_earbuds("--moto-buds-probe"));
+        let baseus = scope.spawn(|| read_earbuds("--baseus-probe"));
+        let huawei = scope.spawn(|| read_earbuds("--huawei-earbuds-probe"));
+        let soundcore = scope.spawn(|| read_earbuds("--soundcore-earbuds-probe"));
+        for (path, arg, prefix) in sources {
+            match crate::bluetooth::run_probe::<Vec<Reading>>(
+                &path,
+                &[arg],
+                Duration::from_secs(20),
+                512 * 1024,
+                None,
+            ) {
+                Ok(mut readings) => {
+                    readings.retain(|reading| {
+                        if reading.key == "phonelink" && reading.kind == "phone" {
+                            cached_phone = reading.cached_phone();
+                            return false;
+                        }
+                        true
+                    });
+                    let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+                        .event("device driver", &format!("{prefix} responded"));
+                    merge(devices, readings, prefix);
+                }
+                Err(error) => {
+                    let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+                        .event("device driver", &format!("{prefix}: {error}"));
+                }
             }
         }
-    }
+        for (family, prefix, task) in [
+            ("Moto Buds", "batteryhub-", moto),
+            ("Baseus", "batteryhub-", baseus),
+            ("Huawei earbuds", "huawei-", huawei),
+            ("Soundcore earbuds", "soundcore-", soundcore),
+        ] {
+            match task.join() {
+                Ok(Ok(readings)) => merge(devices, readings, prefix),
+                Ok(Err(error)) => {
+                    let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+                        .event("device driver", &format!("{family}: {error}"));
+                }
+                Err(_) => {
+                    let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+                        .event("device driver", &format!("{family}: probe worker stopped"));
+                }
+            }
+        }
+    });
+    let sony = from_batteryhub(batteryhub::device::poll_sony_headsets());
+    merge(devices, sony, "batteryhub-");
     // Use the packaged executable at an absolute path. No search on PATH or runtime download.
     let result = crate::bluetooth::run_probe::<HeadsetControlResponse>(
         &exe.with_file_name("HeadsetControl.exe"),
@@ -336,21 +608,86 @@ pub fn g435_fallback() -> Option<wireless_battery_monitor::battery::BatteryReadi
 }
 
 #[cfg(windows)]
-pub fn write_batteryhub_response(g435_only: bool) -> Result<(), Box<dyn std::error::Error>> {
-    use batteryhub::DeviceKind;
-    let devices = if g435_only {
-        batteryhub::device::poll_g435_adf()
-    } else {
-        batteryhub::poll_all_devices()
+pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::Error>> {
+    if matches!(
+        probe,
+        "--huawei-earbuds-probe" | "--soundcore-earbuds-probe"
+    ) {
+        let huawei = probe == "--huawei-earbuds-probe";
+        let supported = if huawei {
+            crate::huawei_earbuds::windows::is_supported
+        } else {
+            crate::soundcore_earbuds::windows::is_supported
+        };
+        let readings: Vec<_> = crate::bluetooth::classic_battery_candidates(supported)?
+            .into_iter()
+            .filter_map(|(address, device)| {
+                let (parts, overall) = if huawei {
+                    let report = crate::huawei_earbuds::windows::probe(address, &device.name)?;
+                    (report.parts, report.overall)
+                } else {
+                    (
+                        crate::soundcore_earbuds::windows::probe(address, &device.name)?,
+                        None,
+                    )
+                };
+                let battery = [parts.left, parts.right]
+                    .into_iter()
+                    .flatten()
+                    .min_by_key(|part| part.percent);
+                Some(Reading {
+                    key: format!("bt:{address:012x}"),
+                    name: device.name,
+                    container: device.container,
+                    via: "Bluetooth".into(),
+                    kind: "earbuds".into(),
+                    percent: battery
+                        .map(|part| part.percent)
+                        .or(overall)
+                        .or(parts.case.map(|part| part.percent))
+                        .map_or(-1, i32::from),
+                    charging: battery.is_some_and(|part| part.charging),
+                    connected: true,
+                    earbuds: (parts != EarbudBatteries::default()).then_some(parts),
+                    ..Reading::default()
+                })
+            })
+            .collect();
+        serde_json::to_writer(std::io::stdout().lock(), &readings)?;
+        return Ok(());
+    }
+    let devices = match probe {
+        "--batteryhub-g435-probe" => batteryhub::device::poll_g435_adf(),
+        "--moto-buds-probe" => batteryhub::device::poll_earbuds(false),
+        "--baseus-probe" => batteryhub::device::poll_earbuds(true),
+        _ => batteryhub::poll_all_devices(),
     };
-    let readings: Vec<_> = devices
+    serde_json::to_writer(std::io::stdout().lock(), &from_batteryhub(devices))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn from_batteryhub(devices: Vec<batteryhub::device::DeviceStatus>) -> Vec<Reading> {
+    use batteryhub::DeviceKind;
+    devices
         .into_iter()
         .map(|r| {
             let (vid, pid) = r.hw.unwrap_or((r.vid, 0));
             let full = r.is_full();
+            let earbuds = r.buds.and_then(|buds| {
+                let parts = EarbudBatteries {
+                    left: PartBattery::from_report(buds.left, buds.left_charging),
+                    right: PartBattery::from_report(buds.right, buds.right_charging),
+                    case: buds
+                        .case
+                        .and_then(|(level, charging)| PartBattery::from_report(level, charging)),
+                };
+                (parts != EarbudBatteries::default()).then_some(parts)
+            });
             Reading {
                 key: r.key,
                 name: r.name,
+                container: None,
                 via: r.via,
                 kind: match r.kind {
                     DeviceKind::Mouse => "mouse",
@@ -361,6 +698,7 @@ pub fn write_batteryhub_response(g435_only: bool) -> Result<(), Box<dyn std::err
                 }
                 .to_owned(),
                 level: r.level_text,
+                detail: r.detail,
                 percent: r.percent,
                 charging: r.charging,
                 full,
@@ -369,11 +707,10 @@ pub fn write_batteryhub_response(g435_only: bool) -> Result<(), Box<dyn std::err
                 millivolts: r.millivolts,
                 vid,
                 pid,
+                earbuds,
             }
         })
-        .collect();
-    serde_json::to_writer(std::io::stdout().lock(), &readings)?;
-    Ok(())
+        .collect()
 }
 
 #[cfg(test)]
@@ -395,6 +732,95 @@ mod tests {
     }
 
     #[test]
+    fn bluetooth_reader_guid_matches_the_native_property_and_keeps_separate_units() {
+        use wireless_battery_monitor::preferences::device_container_key;
+        let mut devices = Vec::new();
+        let reading = |key: &str| Reading {
+            key: key.into(),
+            name: "HUAWEI FreeBuds 6i".into(),
+            kind: "headset".into(),
+            via: "Bluetooth".into(),
+            percent: 100,
+            connected: true,
+            ..Default::default()
+        };
+        let first = || reading("bt:{01234567-89AB-CDEF-0123-456789ABCDEF}");
+        let other = reading("bt:{11234567-89AB-CDEF-0123-456789ABCDEF}");
+        merge(&mut devices, vec![first()], "batteryhub-");
+        let expected = device_container_key(&[
+            0x67, 0x45, 0x23, 0x01, 0xab, 0x89, 0xef, 0xcd, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+            0xcd, 0xef,
+        ]);
+        assert_eq!(devices[0].container, expected);
+        merge(&mut devices, vec![first(), other], "wdbm-");
+        assert_eq!(devices.len(), 2);
+        assert_ne!(devices[0].container, devices[1].container);
+    }
+
+    #[test]
+    fn receiver_bud_details_keep_only_labelled_valid_components() {
+        let parts = legacy_earbuds("inzone:0EC2", "L 86%, R 0%, case 41%").unwrap();
+        assert_eq!(parts.summary(), "L 86% · R 0% · Case 41%");
+        let parts = legacy_earbuds("bt:test", "L 84% ⚡, R 255%, case ?").unwrap();
+        assert_eq!(parts.summary(), "L 84% ⚡");
+        assert!(legacy_earbuds("mouse:example", "L 86%, R 79%").is_none());
+    }
+
+    #[test]
+    fn apple_broadcast_marks_only_reported_battery_levels_as_estimates() {
+        let apple = Reading {
+            key: "airpods:200E:AirPods Pro".into(),
+            via: "Bluetooth".into(),
+            kind: "earbuds".into(),
+            earbuds: Some(EarbudBatteries {
+                left: PartBattery::from_report(70, false),
+                case: PartBattery::from_report(30, true),
+                ..EarbudBatteries::default()
+            }),
+            ..reading("AirPods Pro")
+        }
+        .into_device("batteryhub-")
+        .unwrap();
+        assert!(apple.battery.unwrap().estimated);
+        assert_eq!(apple.earbuds.unwrap().summary(), "L ~70% · Case ~30% ⚡");
+
+        let fallback = Reading {
+            key: "airpods:200E:AirPods Pro".into(),
+            via: "Bluetooth · L 70%  R ?  case 30%⚡".into(),
+            kind: "headset".into(),
+            ..reading("AirPods Pro")
+        }
+        .into_device("wdbm-")
+        .unwrap();
+        assert_eq!(apple.earbuds, fallback.earbuds);
+        assert!(
+            !reading("Windows device")
+                .into_device("bt-")
+                .unwrap()
+                .battery
+                .unwrap()
+                .estimated
+        );
+    }
+
+    #[test]
+    fn early_inventory_preserves_battery_and_distinct_identical_devices() {
+        let mut first = reading("Same model").into_device("hid-").unwrap();
+        first.id = "hid-first".into();
+        let mut second = first.clone();
+        second.id = "hid-second".into();
+        second.battery = None;
+        let mut duplicate = first.clone();
+        duplicate.battery = None;
+        let mut current = vec![first.clone()];
+        assert!(add_new_windows_inputs(
+            &mut current,
+            vec![duplicate, second.clone()]
+        ));
+        assert_eq!(current, [first, second]);
+    }
+
+    #[test]
     fn shares_results_across_providers_without_overwriting_a_good_reading() {
         let mut devices = Vec::new();
         merge(&mut devices, vec![reading("Mouse A")], "rust-");
@@ -408,6 +834,50 @@ mod tests {
         );
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn identical_attached_models_do_not_get_an_arbitrarily_assigned_reading() {
+        let mut first = reading("Example Mouse").into_device("windows-").unwrap();
+        first.battery = None;
+        let mut second = first.clone();
+        second.id = "another-physical-mouse".into();
+        let mut inventory = vec![first, second];
+        merge(&mut inventory, vec![reading("Example Mouse")], "vendor-");
+        assert_eq!(inventory.len(), 2);
+        assert!(inventory.iter().all(|device| device.battery.is_none()));
+    }
+
+    #[test]
+    fn usb_and_bluetooth_records_are_not_matched_by_model_id() {
+        let mut usb = reading("Example Mouse").into_device("windows-").unwrap();
+        usb.status = InputStatus::Usb;
+        usb.battery = None;
+        let mut inventory = vec![usb];
+        merge(
+            &mut inventory,
+            vec![Reading {
+                via: "Bluetooth".into(),
+                ..reading("Example Mouse")
+            }],
+            "vendor-",
+        );
+        assert_eq!(inventory.len(), 2);
+        assert!(inventory[0].battery.is_none());
+        assert_eq!(inventory[1].connection(), Connection::Bluetooth);
+    }
+
+    #[test]
+    fn vendor_battery_can_refine_usb_to_dongle_without_replacing_windows_name() {
+        let mut usb = reading("Office mouse").into_device("windows-").unwrap();
+        usb.status = InputStatus::Usb;
+        usb.battery = None;
+        let mut inventory = vec![usb];
+        merge(&mut inventory, vec![reading("Example Mouse")], "vendor-");
+        assert_eq!(inventory.len(), 1);
+        assert_eq!(inventory[0].name, "Office mouse");
+        assert_eq!(inventory[0].connection(), Connection::Dongle);
+        assert_eq!(inventory[0].battery.unwrap().percent, 74);
     }
 
     #[test]
@@ -430,6 +900,18 @@ mod tests {
             "cpp-",
         );
         assert_eq!(devices.len(), 2);
+    }
+
+    #[test]
+    fn a_sleeping_receiver_keeps_its_transport_without_a_live_battery() {
+        let asleep = Reading {
+            asleep: true,
+            ..reading("Example Mouse")
+        };
+        let device = asleep.into_device("vendor-").unwrap();
+        assert_eq!(device.status, InputStatus::Asleep);
+        assert_eq!(device.connection(), Connection::Dongle);
+        assert!(device.battery.is_none());
     }
 
     #[test]
@@ -509,5 +991,71 @@ mod tests {
             wireless_battery_monitor::battery::Connection::Dongle
         );
         assert!(device.battery.is_none());
+    }
+
+    #[test]
+    fn ignores_unmatched_gamesir_battery_when_the_wired_g7_se_is_connected() {
+        let mut devices = vec![InputPeripheral {
+            container: None,
+            earbuds: None,
+            id: "hid-g7".into(),
+            name: "GameSir-G7 SE Controller for Xbox".into(),
+            kind: InputKind::Gamepad,
+            status: InputStatus::WiredOnly,
+            connection_override: None,
+            usb_ids: Some((0x045e, 0x02ff)),
+            battery: None,
+        }];
+        merge(
+            &mut devices,
+            vec![Reading {
+                key: "xbox:1000:0".into(),
+                name: "GameSir controller".into(),
+                via: "Xbox Wireless / Bluetooth".into(),
+                kind: "gamepad".into(),
+                vid: 0x3537,
+                pid: 0x1000,
+                percent: 10,
+                connected: true,
+                ..Reading::default()
+            }],
+            "batteryhub-",
+        );
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].connection(), Connection::Wired);
+        assert!(devices[0].battery.is_none());
+    }
+
+    #[test]
+    fn verified_receiver_keeps_its_transport_when_windows_reports_a_battery() {
+        let mut devices = vec![InputPeripheral {
+            container: None,
+            earbuds: None,
+            id: "hid-wireless".into(),
+            name: "Wireless Xbox Controller".into(),
+            kind: InputKind::Gamepad,
+            status: InputStatus::Receiver,
+            connection_override: None,
+            usb_ids: Some((0x045e, 0x0001)),
+            battery: None,
+        }];
+        merge(
+            &mut devices,
+            vec![Reading {
+                key: "xbox:0001:0".into(),
+                name: "Xbox Controller".into(),
+                via: "Xbox Wireless / Bluetooth".into(),
+                kind: "gamepad".into(),
+                vid: 0x045e,
+                pid: 1,
+                percent: 64,
+                connected: true,
+                ..Reading::default()
+            }],
+            "batteryhub-",
+        );
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].connection(), Connection::Dongle);
+        assert_eq!(devices[0].battery.unwrap().percent, 64);
     }
 }

@@ -344,7 +344,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     if colls.is_empty() {
         return Vec::new();
     }
-    let colls = colls.into_iter().filter(|c| !matches!((c.vid, c.pid), (0x046D, 0x0ADF) | (0x373B, 0x1040 | 0x103F))).collect();
+    let colls = colls.into_iter().filter(|c| !matches!((c.vid, c.pid), (0x046D, 0x0ADF) | (0x373B, 0x1040 | 0x103F | 0x104D))).collect();
     let mut ctx = PollContext { colls, ..Default::default() };
     drivers::steelseries::poll(&mut ctx);
     drivers::logitech_g321::poll(&mut ctx);
@@ -429,6 +429,7 @@ pub fn poll_hardware(ids: &[(u16, u16)]) -> Vec<DeviceStatus> {
     drivers::rog_omni::poll(&mut ctx);
     drivers::machenike::poll(&mut ctx);
     drivers::playstation::poll(&mut ctx);
+    poll_additional_readers(&mut ctx);
     drivers::generic::poll(&mut ctx);
     ctx.out
 }
@@ -503,6 +504,26 @@ pub fn poll_airpods() -> Vec<DeviceStatus> {
     })
 }
 
+/// Reads one specifically identified earbud family in a separate bounded probe.
+pub fn poll_earbuds(baseus: bool) -> Vec<DeviceStatus> {
+    in_mta(|| {
+        let mut ctx = PollContext::default();
+        if baseus {
+            drivers::baseus::poll(&mut ctx);
+        } else {
+            drivers::moto_buds::poll(&mut ctx);
+        }
+        ctx.out
+    })
+}
+
+/// Keeps passive Sony listeners alive between monitor polls.
+pub fn poll_sony_headsets() -> Vec<DeviceStatus> {
+    let mut ctx = PollContext { colls: hid_collections(false), ..Default::default() };
+    drivers::sony_pulse3d::poll(&mut ctx);
+    ctx.out
+}
+
 /// Runs `f` on this thread joined to the MTA, then stops the broadcast listening.
 fn in_mta(f: impl FnOnce() -> Vec<DeviceStatus>) -> Vec<DeviceStatus> {
     // WinRT (BLE watcher, Windows.Gaming.Input) needs the poll thread in the MTA. The shared BLE
@@ -531,7 +552,7 @@ fn in_mta(f: impl FnOnce() -> Vec<DeviceStatus>) -> Vec<DeviceStatus> {
 
 fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     let colls: Vec<HidColl> = colls.into_iter().filter(|c| !NEVER_TOUCH.contains(&(c.vid, c.pid))).collect();
-    let colls = colls.into_iter().filter(|c| !matches!((c.vid, c.pid), (0x046D, 0x0ADF) | (0x373B, 0x1040 | 0x103F))).collect();
+    let colls = colls.into_iter().filter(|c| !matches!((c.vid, c.pid), (0x046D, 0x0ADF) | (0x373B, 0x1040 | 0x103F | 0x104D))).collect();
     let mut ctx = PollContext { colls, ..Default::default() };
     let ignored = ignored_devices();
     if !ignored.is_empty() {
@@ -623,9 +644,31 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::playstation::poll(&mut ctx);
     drivers::airpods::poll(&mut ctx);
     drivers::bluetooth::poll(&mut ctx);
+    poll_additional_readers(&mut ctx);
     drivers::generic::poll(&mut ctx);
     drivers::xinput::poll(&mut ctx);
     ctx.out
+}
+
+fn poll_additional_readers(ctx: &mut PollContext) {
+    drivers::geardot_hid::poll(ctx);
+    drivers::geardot_rapoo::poll(ctx);
+    drivers::mchose_a5::poll(ctx);
+    drivers::vgn_beiying::poll(ctx);
+    drivers::passive_gamepads::poll(ctx);
+    drivers::ajazz_aj200p::poll(ctx);
+    drivers::akko::poll(ctx);
+    drivers::atk_n9v2::poll(ctx);
+    drivers::eightbitdo::poll(ctx);
+    drivers::endgame_we::poll(ctx);
+    drivers::eweadn_s9::poll(ctx);
+    drivers::eweadn_x23::poll(ctx);
+    drivers::hecate::poll(ctx);
+    drivers::hyperx_haste::poll(ctx);
+    drivers::mojhon::poll(ctx);
+    drivers::steam::poll(ctx);
+    drivers::vaxee::poll(ctx);
+    drivers::vgn_kc2::poll(ctx);
 }
 
 /// Prints every HID collection (to help adding support for new devices).

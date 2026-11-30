@@ -1,0 +1,35 @@
+# Earbud battery coverage
+
+GearDot shows Left, Case and Right in the Earbuds page. No reading means there is no separate reading for that component. Overall battery is shown separately when only a combined level is available. Firmware and connection mode affect which readings a reader receives. A tilde (~) marks a percentage derived from a reported step, such as 10-point Apple proximity levels or 20-point Soundcore levels.
+
+| Brand and models | Connection | GearDot battery coverage |
+|---|---|---|
+| Apple AirPods and AirPods Pro with supported proximity broadcasts | Bluetooth LE | Left, right and case when broadcast. Broadcast values are stepped. AirPods Max has one battery. |
+| Compatible Beats models | Bluetooth LE or Windows battery report | Models such as Beats Flex report one battery. Component readings depend on the individual TWS model and its advertisement. |
+| Samsung Galaxy Buds, Buds+, Live, Pro, Buds2, Buds2 Pro, FE, Core, Buds3, Buds3 Pro and Buds3 FE | Bluetooth RFCOMM | Left, right and case when a supported status frame supplies them. Older models can report fewer components. |
+| Nothing Ear, Ear (2), Ear (a), Ear (3a) and compatible CMF Buds | Bluetooth RFCOMM | Left, right and case when the model responds with those readings. |
+| Sony INZONE Buds | USB receiver, 054C:0EC2 | Left, right and case when the receiver responds. |
+| SteelSeries Arctis GameBuds and GameBuds X | USB receivers, 1038:230A and 1038:2317 | Left and right when reported. The reader does not expose the case. |
+| Motorola Moto Buds, Buds+ and Buds Bass | Compatible Bluetooth service | Left, right and case when reported. |
+| Baseus Eli 10i Fit | Compatible Bluetooth LE service | Left, right and case when reported. |
+| HUAWEI FreeArc, FreeBuds 6i, FreeBuds Pro 4 and FreeBuds Pro 5 | Bluetooth RFCOMM | Left, right and case when the device reports them. The Pro readers require live GearDot verification on Windows. |
+| Soundcore Life P2 Mini (A3944) | Bluetooth RFCOMM | Experimental Windows reader for stepped left and right readings, shown in 20-point increments. Its documented state response has no case value. |
+| Soundcore K20i (A3994) | Windows Bluetooth report, experimental RFCOMM query | Overall battery is available. The experimental reader accepts only a valid two-component reply and labels its levels as approximate. No numeric case reader. |
+| Google Pixel Buds and models from Jabra, JBL, Bose, Sony and other brands that emit compatible Fast Pair battery data | Bluetooth LE | Left, right and case only when the reader receives and identifies compatible component notifications from the paired device. |
+
+Other earbuds can use the Windows overall battery report if available. Liberty, Space A40, Life P3, A20i, P20i and Sport X20 are candidates for additional Soundcore readers. The OpenSCQ30 model list is a starting point. Each variant needs a model-specific battery response and transport check.
+
+## Earbud controls
+
+Pin is shared with the Devices page. Disconnect asks the Windows Bluetooth stack to drop the selected classic Bluetooth connection and keeps the pairing. FreeBuds 6i, FreeBuds Pro 4 and FreeBuds Pro 5 have experimental Off, Transparency and Noise cancelling controls. The selected mode is shown after a confirmed response. The Huawei mode implementation follows the [HuaweiPods command reference](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/HuaweiAncPackets.kt). These Windows actions require live hardware verification.
+
+## References
+
+- [OpenFreebuds FreeBuds Pro 4 Windows support](https://github.com/melianmiko/OpenFreebuds/blob/main/docs/devices/HUAWEI_FreeBuds_Pro_4.md)
+- [HuaweiPods device capabilities](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/DeviceCapabilities.kt)
+- [OpenSCQ30 model list](https://github.com/Oppzippy/OpenSCQ30/blob/master/README.md#supported-devices)
+- [OpenSCQ30 A3944 five-step battery configuration](https://github.com/Oppzippy/OpenSCQ30/blob/master/lib/src/devices/soundcore/a3944.rs)
+- [OpenSCQ30 A3944 state fields](https://github.com/Oppzippy/OpenSCQ30/blob/master/lib/src/devices/soundcore/a3944/packets/inbound/state_update.rs)
+- [Soundcore K20i case indicators](https://service.soundcore.com/article-description/soundcore-K20i-Earbuds-FAQ)
+- [Google Fast Pair component notifications](https://developers.google.com/nearby/fast-pair/specifications/extensions/batterynotification)
+- [Bundled vendor readers](../vendor/wdbm-cpp/src/drivers)

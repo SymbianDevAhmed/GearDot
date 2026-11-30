@@ -4,6 +4,32 @@ pub fn taskbar_slot_origin(width: i32, cell: i32, slot: usize) -> i32 {
     width - cell * (slot as i32 + 1)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskbarFit {
+    Standard,
+    Rings,
+    Tray,
+}
+
+pub fn taskbar_fit(count: i32, width: i32, standard_cell: i32, ring_cell: i32) -> TaskbarFit {
+    if count <= width / standard_cell.max(1) {
+        TaskbarFit::Standard
+    } else if count <= width / ring_cell.max(1) {
+        TaskbarFit::Rings
+    } else {
+        TaskbarFit::Tray
+    }
+}
+
+/// A layered window lets clicks through fully transparent pixels.
+pub fn taskbar_hit_pixel(pixel: u32) -> u32 {
+    if pixel >> 24 == 0 {
+        0x0100_0000
+    } else {
+        pixel
+    }
+}
+
 #[derive(Default)]
 pub struct TaskbarAnchor {
     current: Option<i32>,
@@ -39,6 +65,19 @@ impl TaskbarAnchor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_layout_fits_every_device_before_selecting_the_strip() {
+        assert_eq!(taskbar_fit(3, 171, 57, 30), TaskbarFit::Standard);
+        assert_eq!(taskbar_fit(3, 90, 57, 30), TaskbarFit::Rings);
+        assert_eq!(taskbar_fit(3, 89, 57, 30), TaskbarFit::Tray);
+    }
+
+    #[test]
+    fn blank_pixels_between_taskbar_icons_receive_clicks_without_covering_background() {
+        assert_eq!(taskbar_hit_pixel(0), 0x0100_0000);
+        assert_eq!(taskbar_hit_pixel(0xAA20_4060), 0xAA20_4060);
+    }
 
     #[test]
     fn adding_a_device_leaves_existing_icons_at_the_same_screen_coordinates() {

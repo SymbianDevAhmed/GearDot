@@ -71,6 +71,16 @@ pub fn monitor_running() -> bool {
     }
 }
 
+pub fn in_menu_mode() -> bool {
+    unsafe {
+        let mut info: GUITHREADINFO = zeroed();
+        info.cbSize = size_of::<GUITHREADINFO>() as u32;
+        let thread = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+        GetGUIThreadInfo(thread, &mut info) != 0
+            && info.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE) != 0
+    }
+}
+
 pub fn system_light_theme() -> bool {
     let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
     let name = wide("AppsUseLightTheme");
@@ -90,17 +100,56 @@ pub fn system_light_theme() -> bool {
     }
 }
 
-pub fn focus_details() -> bool {
+#[derive(Clone, Copy)]
+pub enum DetailsPage {
+    Devices = 1,
+    Settings = 2,
+}
+
+const DETAILS_PAGE_PROPERTY: &str = "GearDot.RequestedDetailsPage";
+const DETAILS_EXIT_PROPERTY: &str = "GearDot.ExitRequested";
+
+pub fn close_details_window() {
     unsafe {
-        let title = wide(DETAILS_TITLE);
-        let hwnd = FindWindowW(null(), title.as_ptr());
-        if !hwnd.is_null() {
-            ShowWindow(hwnd, SW_RESTORE);
-            SetForegroundWindow(hwnd);
-            true
-        } else {
-            false
+        let hwnd = FindWindowW(null(), wide(DETAILS_TITLE).as_ptr());
+        if !hwnd.is_null()
+            && SetPropW(hwnd, wide(DETAILS_EXIT_PROPERTY).as_ptr(), 1usize as HANDLE) != 0
+        {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
+    }
+}
+
+pub fn take_details_exit(hwnd: HWND) -> bool {
+    unsafe { !RemovePropW(hwnd, wide(DETAILS_EXIT_PROPERTY).as_ptr()).is_null() }
+}
+
+pub fn focus_details(page: DetailsPage) -> bool {
+    unsafe {
+        let hwnd = FindWindowW(null(), wide(DETAILS_TITLE).as_ptr());
+        if hwnd.is_null()
+            || SetPropW(
+                hwnd,
+                wide(DETAILS_PAGE_PROPERTY).as_ptr(),
+                page as usize as HANDLE,
+            ) == 0
+        {
+            return false;
+        }
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+        true
+    }
+}
+
+pub fn take_details_page(hwnd: HWND) -> Option<DetailsPage> {
+    let value = unsafe { RemovePropW(hwnd, wide(DETAILS_PAGE_PROPERTY).as_ptr()) };
+    match value as usize {
+        1 => Some(DetailsPage::Devices),
+        2 => Some(DetailsPage::Settings),
+        _ => None,
     }
 }
 

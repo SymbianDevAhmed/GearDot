@@ -43,7 +43,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     // GearDot owns these receivers. The older G435 bootloader is left untouched.
     ctx.colls.erase(std::remove_if(ctx.colls.begin(), ctx.colls.end(), [](const HidColl& c) {
         return (c.vid == 0x046D && (c.pid == 0x0ACB || c.pid == 0x0ADF)) ||
-               (c.vid == 0x373B && (c.pid == 0x1040 || c.pid == 0x103F));
+               (c.vid == 0x373B && (c.pid == 0x1040 || c.pid == 0x103F || c.pid == 0x104D));
     }), ctx.colls.end());
     auto ignored = IgnoredDevices();
     if (!ignored.empty())

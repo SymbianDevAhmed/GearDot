@@ -1,7 +1,7 @@
 //! Bounded local diagnostic event log. No telemetry or hardware identifiers.
 use crate::{
     battery::{Connection, DeviceKind},
-    preferences::{data_dir, InputCharge, LiveSnapshot},
+    preferences::{data_dir, InputCharge, LiveSnapshot, Settings},
 };
 use std::{
     fs, io,
@@ -79,75 +79,7 @@ pub fn report(snapshot: &LiveSnapshot, now: u64) -> String {
         }
     }
 
-    let mut count = 0;
-    let mut add =
-        |name: &str, connection: Connection, battery: &str, usb_ids: Option<(u16, u16)>| {
-            count += 1;
-            let _ = write!(
-                report,
-                "- {} | {} | {battery}",
-                report_name(name),
-                connection.label()
-            );
-            if let Some((vid, pid)) = usb_ids {
-                let _ = write!(report, " | USB {vid:04X}:{pid:04X}");
-            }
-            report.push('\n');
-        };
-    for kind in DeviceKind::ALL {
-        let reading = snapshot.reading(kind, now);
-        if let Some(level) = reading.level.filter(|_| reading.online()) {
-            let battery = if reading.estimated {
-                format!("~{level}% estimated")
-            } else {
-                format!("{level}% device-reported")
-            };
-            let usb_ids = match (kind, reading.connection) {
-                (DeviceKind::Headset, Connection::Dongle) => Some((0x046d, 0x0adf)),
-                (DeviceKind::Mouse, Connection::Dongle) => Some((0x373b, 0x1040)),
-                (DeviceKind::Mouse, Connection::Wired) => Some((0x373b, 0x103f)),
-                _ => None,
-            };
-            add(kind.name(), reading.connection, &battery, usb_ids);
-        }
-    }
-    for reading in snapshot.connected_bluetooth(now) {
-        let battery = reading.percent.map_or_else(
-            || "Battery unavailable".into(),
-            |level| format!("{level}% Windows-reported"),
-        );
-        add(&reading.name, Connection::Bluetooth, &battery, None);
-    }
-    for input in snapshot.connected_inputs(now) {
-        let battery = if let Some(reading) = input.battery {
-            let source = if reading.estimated {
-                "estimated from device level"
-            } else {
-                "device-reported"
-            };
-            let prefix = if reading.estimated { "~" } else { "" };
-            let status = match reading.charge {
-                InputCharge::Charging => "charging",
-                InputCharge::Discharging => "not charging",
-                InputCharge::Full => "full",
-            };
-            let freshness = if reading.stale {
-                format!("last read {}s ago", now.saturating_sub(reading.checked_at))
-            } else {
-                status.to_owned()
-            };
-            format!("{prefix}{}% {source} · {freshness}", reading.percent)
-        } else if input.status == crate::preferences::InputStatus::WiredOnly {
-            "No battery".into()
-        } else {
-            input.status.level_label().map_or_else(
-                || "Battery unavailable".into(),
-                |level| format!("{level} (no percentage)"),
-            )
-        };
-        add(&input.name, input.connection(), &battery, input.usb_ids);
-    }
-    if count == 0 {
+    if write_device_rows(&mut report, snapshot, now, None) == 0 {
         report.push_str("No connected devices detected.\n");
     }
     if let Some(phone) = snapshot.cached_phone.filter(|_| {
@@ -165,6 +97,136 @@ pub fn report(snapshot: &LiveSnapshot, now: u64) -> String {
         );
     }
     report
+}
+
+/// Copyable report for one selected card, using the same scrubbed fields as the full report.
+pub fn report_for_device(
+    snapshot: &LiveSnapshot,
+    now: u64,
+    settings: &Settings,
+    id: &str,
+) -> Option<String> {
+    let mut report = format!(
+        "GearDot {} · Device diagnostics\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    (write_device_rows(&mut report, snapshot, now, Some((id, settings))) == 1).then_some(report)
+}
+
+fn write_device_rows(
+    report: &mut String,
+    snapshot: &LiveSnapshot,
+    now: u64,
+    selection: Option<(&str, &Settings)>,
+) -> usize {
+    use std::fmt::Write as _;
+    let mut count = 0;
+    let mut add = |id: &str,
+                   name: &str,
+                   connection: Connection,
+                   battery: &str,
+                   usb_ids: Option<(u16, u16)>| {
+        if selection.is_some_and(|(wanted, _)| wanted != id) {
+            return;
+        }
+        count += 1;
+        let _ = write!(
+            report,
+            "- {} | {} | {battery}",
+            report_name(name),
+            connection.label()
+        );
+        if let Some((vid, pid)) = usb_ids {
+            let _ = write!(report, " | USB {vid:04X}:{pid:04X}");
+        }
+        report.push('\n');
+    };
+    for kind in DeviceKind::ALL {
+        let reading = snapshot.reading(kind, now);
+        if let Some(level) = reading.level.filter(|_| reading.online()) {
+            let battery = if reading.estimated {
+                format!("~{level}% estimated")
+            } else {
+                format!("{level}% device-reported")
+            };
+            let usb_ids = reading.usb_ids.or_else(|| {
+                (kind == DeviceKind::Headset && reading.connection == Connection::Dongle)
+                    .then_some((0x046d, 0x0adf))
+            });
+            add(
+                kind.profile_id(),
+                kind.name(),
+                reading.connection,
+                &battery,
+                usb_ids,
+            );
+        }
+    }
+    for reading in snapshot.connected_bluetooth(now) {
+        let battery = reading.percent.map_or_else(
+            || "Battery unavailable".into(),
+            |level| format!("{level}% Windows-reported"),
+        );
+        add(
+            &reading.profile_id(),
+            &reading.name,
+            Connection::Bluetooth,
+            &battery,
+            None,
+        );
+    }
+    for input in snapshot.preferred_inputs(now) {
+        let mut battery = if let Some(reading) = input.battery {
+            let source = if reading.estimated {
+                "estimated from device level"
+            } else {
+                "device-reported"
+            };
+            let prefix = if reading.estimated { "~" } else { "" };
+            let status = match reading.charge {
+                InputCharge::Charging => "charging",
+                InputCharge::Discharging => "not charging",
+                InputCharge::Full => "full",
+                InputCharge::Unknown => "charging status unavailable",
+            };
+            let freshness = if reading.stale {
+                format!("last read {}s ago", now.saturating_sub(reading.checked_at))
+            } else {
+                status.to_owned()
+            };
+            format!("{prefix}{}% {source} · {freshness}", reading.percent)
+        } else if input.status == crate::preferences::InputStatus::WiredOnly {
+            "No battery".into()
+        } else {
+            input.status.level_label().map_or_else(
+                || "Battery unavailable".into(),
+                |level| format!("{level} (no percentage)"),
+            )
+        };
+        if input.status == crate::preferences::InputStatus::Asleep {
+            battery = if input.battery.is_some() {
+                format!("Asleep · {battery}")
+            } else {
+                "Asleep · Battery unavailable".into()
+            };
+        }
+        if let Some(parts) = input.earbuds {
+            battery.push_str(" · ");
+            battery.push_str(&parts.summary());
+        }
+        let id = selection.map_or_else(
+            || input.profile_id(),
+            |(_, settings)| snapshot.input_profile_id(input, now, settings),
+        );
+        add(
+            &id,
+            &input.name,
+            input.connection(),
+            &battery,
+            input.usb_ids,
+        );
+    }
+    count
 }
 
 fn report_name(name: &str) -> String {
@@ -235,6 +297,8 @@ mod tests {
         let snapshot = LiveSnapshot {
             inputs_checked_at: 100,
             input_peripherals: vec![InputPeripheral {
+                container: None,
+                earbuds: None,
                 id: "private-device-instance".into(),
                 name: "DualSense".into(),
                 kind: InputKind::Gamepad,
@@ -258,12 +322,46 @@ mod tests {
     }
 
     #[test]
+    fn device_report_selects_by_identity_and_excludes_private_fields() {
+        use crate::preferences::BluetoothReading;
+        let mut settings = Settings::default();
+        settings.set_display_name("first", "Private alias");
+        let snapshot = LiveSnapshot {
+            bluetooth_checked_at: 100,
+            bluetooth: vec![
+                BluetoothReading {
+                    container: None,
+                    id: "first".into(),
+                    name: "Example headphones 01:23:45:67:89:AB".into(),
+                    percent: Some(27),
+                    kind: None,
+                },
+                BluetoothReading {
+                    container: None,
+                    id: "second".into(),
+                    name: "Example headphones".into(),
+                    percent: Some(75),
+                    kind: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let text = report_for_device(&snapshot, 100, &settings, "first").unwrap();
+        assert!(text.contains("Bluetooth | 27% Windows-reported"));
+        for excluded in ["75%", "Private alias", "01:23", "first"] {
+            assert!(!text.contains(excluded));
+        }
+        assert!(report_for_device(&snapshot, 100, &settings, "missing").is_none());
+    }
+
+    #[test]
     fn report_preserves_current_readings_without_addresses_or_raw_errors() {
         use crate::preferences::BluetoothReading;
         let snapshot = LiveSnapshot {
             monitor_session: "private-session".into(),
             bluetooth_checked_at: 100,
             bluetooth: vec![BluetoothReading {
+                container: None,
                 id: "private-device".into(),
                 name: "Headphones 01:23:45:67:89:AB SN: ABC-UNIQUE".into(),
                 percent: Some(17),

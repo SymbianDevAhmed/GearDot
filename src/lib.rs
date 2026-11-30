@@ -21,3 +21,9 @@ mod usb_inventory;
 mod device_catalog;
 #[cfg(any(windows, test))]
 mod dualsense;
+
+pub mod history;
+
+pub mod hid_calibration;
+
+pub mod edge_motion;

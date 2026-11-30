@@ -1,12 +1,15 @@
+use crate::battery::Connection;
 use crate::preferences::{local_id, InputBattery, InputKind, InputPeripheral, InputStatus};
 use std::collections::BTreeMap;
 
 pub(crate) struct UsbInterface {
     pub identity: String,
+    pub container: Option<String>,
     pub kind: InputKind,
     pub name: String,
     pub product_name: bool,
     pub receiver: bool,
+    pub bus: Connection,
     pub wired: bool,
     pub primary: bool,
     pub usb_ids: Option<(u16, u16)>,
@@ -50,10 +53,31 @@ pub(crate) fn generic_composite(name: &str) -> bool {
 
 pub(crate) fn is_receiver(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.contains("dongle")
-        || name.contains("receiver")
-        || name.contains("2.4g")
-        || name.contains("2.4 g")
+    name.contains("dongle") || name.contains("receiver") || name.contains("wireless adapter")
+}
+
+pub(crate) fn physical_bus<'a>(
+    hid_bus: Connection,
+    ancestors: impl IntoIterator<Item = &'a str>,
+) -> Connection {
+    // The closest transport wins. A Bluetooth radio can itself be a USB device.
+    for id in ancestors {
+        let enumerator = id.split('\\').next().unwrap_or_default();
+        match enumerator {
+            "bthenum" | "bthle" | "bthledevice" | "bth" | "bthhf" => {
+                return Connection::Bluetooth;
+            }
+            "usb" if id.starts_with(r"usb\vid_") => {
+                return if hid_bus == Connection::Bluetooth {
+                    hid_bus
+                } else {
+                    Connection::Usb
+                };
+            }
+            _ => {}
+        }
+    }
+    hid_bus
 }
 
 pub(crate) fn collapse_interfaces(interfaces: Vec<UsbInterface>) -> Vec<InputPeripheral> {
@@ -72,6 +96,8 @@ pub(crate) fn collapse_interfaces(interfaces: Vec<UsbInterface>) -> Vec<InputPer
         .into_values()
         .filter(|device| !generic_composite(&device.name.to_ascii_lowercase()))
         .map(|device| InputPeripheral {
+            container: device.container,
+            earbuds: None,
             // Preserve the existing profile key for the selected interface.
             id: local_id(
                 "hid-",
@@ -79,10 +105,14 @@ pub(crate) fn collapse_interfaces(interfaces: Vec<UsbInterface>) -> Vec<InputPer
             ),
             status: if device.wired {
                 InputStatus::WiredOnly
-            } else if device.receiver || is_receiver(&device.name) {
+            } else if device.bus == Connection::Bluetooth {
+                InputStatus::Bluetooth
+            } else if device.bus == Connection::Usb && device.receiver {
                 InputStatus::Receiver
-            } else {
+            } else if device.bus == Connection::Usb {
                 InputStatus::Usb
+            } else {
+                InputStatus::Unknown
             },
             connection_override: None,
             name: device.name,
@@ -100,10 +130,12 @@ mod tests {
     fn akko(identity: &str, kind: InputKind) -> UsbInterface {
         UsbInterface {
             identity: identity.into(),
+            container: None,
             kind,
             name: "Akko Keyboard".into(),
             product_name: true,
             receiver: false,
+            bus: Connection::Usb,
             wired: false,
             primary: false,
             usb_ids: None,
@@ -134,8 +166,11 @@ mod tests {
 
     #[test]
     fn usb_receiver_is_classified_separately_from_a_wired_input() {
+        assert!(!is_receiver("2.4G Wireless Gamepad"));
+        assert!(is_receiver("2.4G Gamepad Receiver"));
         let receiver = UsbInterface {
             name: "USB Receiver".into(),
+            receiver: true,
             ..akko("receiver", InputKind::Mouse)
         };
         let devices = collapse_interfaces(vec![receiver, akko("keyboard", InputKind::Keyboard)]);
@@ -155,6 +190,75 @@ mod tests {
                 .status,
             InputStatus::Usb
         );
+    }
+
+    #[test]
+    fn devnode_ancestry_distinguishes_usb_from_bluetooth_and_virtual_inputs() {
+        assert_eq!(
+            physical_bus(
+                Connection::Unknown,
+                [r"hid\vid_0001", r"bthledevice\dev_123", r"usb\vid_0002"]
+            ),
+            Connection::Bluetooth
+        );
+        assert_eq!(
+            physical_bus(Connection::Unknown, [r"hid\vid_0001", r"usb\vid_0002"]),
+            Connection::Usb
+        );
+        assert_eq!(
+            physical_bus(Connection::Unknown, [r"root\virtual_hid"]),
+            Connection::Unknown
+        );
+        assert_eq!(
+            physical_bus(Connection::Bluetooth, [r"usb\vid_0002"]),
+            Connection::Bluetooth
+        );
+    }
+
+    #[test]
+    fn model_name_does_not_determine_connection() {
+        let make = |identity, bus, receiver| UsbInterface {
+            name: "Example Wireless Pro".into(),
+            bus,
+            receiver,
+            ..akko(identity, InputKind::Mouse)
+        };
+        let devices = collapse_interfaces(vec![
+            make("a", Connection::Usb, false),
+            make("b", Connection::Bluetooth, false),
+            make("c", Connection::Usb, true),
+            make("d", Connection::Unknown, false),
+        ]);
+        assert_eq!(
+            devices
+                .iter()
+                .map(InputPeripheral::connection)
+                .collect::<Vec<_>>(),
+            [
+                Connection::Usb,
+                Connection::Bluetooth,
+                Connection::Dongle,
+                Connection::Unknown
+            ]
+        );
+    }
+
+    #[test]
+    fn last_battery_does_not_follow_a_controller_to_a_different_connection() {
+        let [mut device] = collapse_interfaces(vec![akko("endpoint", InputKind::Gamepad)])
+            .try_into()
+            .ok()
+            .unwrap();
+        let previous = device.clone();
+        assert!(device.retains_battery_from(&previous));
+        device.connection_override = Some(Connection::Dongle);
+        assert!(!device.retains_battery_from(&previous));
+        device.connection_override = None;
+        device.status = InputStatus::WiredOnly;
+        assert!(!device.retains_battery_from(&previous));
+        device.status = InputStatus::Usb;
+        device.id = "xinput-0".into();
+        assert!(!device.retains_battery_from(&device));
     }
 
     #[test]

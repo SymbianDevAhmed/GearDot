@@ -8,6 +8,7 @@ pub enum Connection {
     Usb,
     Dongle,
     Bluetooth,
+    Wireless,
     #[default]
     Unknown,
 }
@@ -19,6 +20,7 @@ impl Connection {
             Self::Usb => "USB",
             Self::Dongle => "Dongle",
             Self::Bluetooth => "Bluetooth",
+            Self::Wireless => "Wireless",
             Self::Unknown => "Connection unknown",
         }
     }
@@ -31,6 +33,7 @@ pub struct BatteryReading {
     estimated: bool,
     charging: Option<bool>,
     connection: Connection,
+    usb_ids: Option<(u16, u16)>,
 }
 
 impl BatteryReading {
@@ -82,6 +85,7 @@ impl BatteryReading {
             estimated: true,
             charging: None,
             connection: Connection::Unknown,
+            usb_ids: None,
         })
     }
 
@@ -99,12 +103,22 @@ impl BatteryReading {
             estimated: false,
             charging: Some(charging),
             connection: Connection::Unknown,
+            usb_ids: None,
         })
     }
 
     pub fn with_connection(mut self, connection: Connection) -> Self {
         self.connection = connection;
         self
+    }
+
+    pub fn with_usb_ids(mut self, vid: u16, pid: u16) -> Self {
+        self.usb_ids = Some((vid, pid));
+        self
+    }
+
+    pub fn usb_ids(self) -> Option<(u16, u16)> {
+        self.usb_ids
     }
 
     pub fn connection(self) -> Connection {

@@ -1,7 +1,9 @@
 //! A compact native Windows taskbar indicator. No Explorer injection or hooks.
 use crate::{
-    icon::DeviceGlyph,
-    taskbar_anchor::{taskbar_slot_origin, TaskbarAnchor},
+    icon::{charging_bolt, taskbar_charge_ink, DeviceGlyph},
+    taskbar_anchor::{
+        taskbar_fit, taskbar_hit_pixel, taskbar_slot_origin, TaskbarAnchor, TaskbarFit,
+    },
 };
 use eframe::egui;
 use std::{
@@ -10,22 +12,30 @@ use std::{
     ffi::c_void,
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
+    rc::Rc,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
+    Foundation::{
+        GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    },
     Graphics::{
         Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
         Gdi::*,
     },
     System::{LibraryLoader::GetModuleHandleW, Registry::*},
-    UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
+    UI::{
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+        WindowsAndMessaging::*,
+    },
 };
 use wireless_battery_monitor::{
-    battery::DeviceKind,
+    battery::{Connection, DeviceKind},
+    edge_motion::{EdgeFrame, EdgeMotion},
     palette::{Palette, Rgb},
     preferences::{
-        device_order, EdgeSide, InputCharge, LiveSnapshot, Settings, Theme, WidgetOptions,
+        device_order, EdgeSide, InputCharge, LiveSnapshot, Settings, TaskbarMode, Theme,
+        WidgetOptions,
     },
 };
 
@@ -38,6 +48,25 @@ pub enum WidgetEvent {
     Suspend,
     Resume,
     DevicesChanged,
+    TaskbarFallback,
+    Preference(WidgetPreference),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum WidgetPreference {
+    Mode(TaskbarMode),
+    ConnectionIcons,
+    Background,
+}
+
+impl WidgetPreference {
+    pub fn apply(self, settings: &mut Settings) {
+        match self {
+            Self::Mode(mode) => settings.taskbar_mode = mode,
+            Self::ConnectionIcons => settings.connection_icons = !settings.connection_icons,
+            Self::Background => settings.taskbar_background = !settings.taskbar_background,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,9 +74,11 @@ pub struct WidgetReading {
     pub id: String,
     pub name: String,
     pub detail: String,
-    pub connection: &'static str,
+    pub connection: Connection,
     pub glyph: crate::icon::DeviceGlyph,
+    pub glyph_accent: Option<wireless_battery_monitor::preferences::Accent>,
     pub level: u8,
+    pub metric: Option<&'static str>,
     pub unavailable: bool,
     pub charging: bool,
     pub full: bool,
@@ -55,10 +86,21 @@ pub struct WidgetReading {
     pub coarse: Option<&'static str>,
     pub stale: bool,
     pub estimated: bool,
+    pub checked_at: u64,
+    pub charge_known: bool,
+    pub earbuds: Option<wireless_battery_monitor::preferences::EarbudBatteries>,
     pub(crate) pinned: bool,
+    pub(crate) order: Option<u16>,
 }
 
 impl WidgetReading {
+    fn glyph_colour(&self, light: bool) -> Rgb {
+        self.glyph_accent.map_or_else(
+            || self.glyph.tint_for_device(&self.name, light),
+            |accent| accent.rgb(light),
+        )
+    }
+
     pub fn low(&self) -> bool {
         !self.stale
             && !self.charging
@@ -66,8 +108,16 @@ impl WidgetReading {
                 || (!self.unavailable && self.level <= self.low_threshold))
     }
 
+    pub fn shows_charge(&self) -> bool {
+        self.charging && !self.full && !self.stale && !self.unavailable
+    }
+
     pub fn battery_summary(&self) -> String {
-        format!("{}: {}", self.name, self.detail)
+        if let Some(parts) = self.earbuds {
+            format!("{}: {} · {}", self.name, self.detail, parts.summary())
+        } else {
+            format!("{}: {}", self.name, self.detail)
+        }
     }
 }
 
@@ -76,10 +126,10 @@ pub fn widget_readings(
     snapshot: &LiveSnapshot,
     now: u64,
 ) -> Vec<WidgetReading> {
-    let options = settings.widget_options();
     let mut readings = Vec::new();
-    for (kind, visible) in DeviceKind::ALL.into_iter().zip(options.visible) {
-        let reading = &snapshot.devices[kind.index()];
+    for kind in DeviceKind::ALL {
+        let visible = settings.profile_visible(kind.profile_id());
+        let reading = snapshot.reading(kind, now);
         let Some(level) = reading.level.filter(|_| visible && reading.online()) else {
             continue;
         };
@@ -88,7 +138,7 @@ pub fn widget_readings(
             id: kind.profile_id().into(),
             name: settings.device_name(kind).to_owned(),
             detail: format!("{prefix}{level}% · {}", reading.state_label()),
-            connection: reading.connection.label(),
+            connection: reading.connection,
             glyph: if kind == DeviceKind::Headset {
                 DeviceGlyph::Headset
             } else {
@@ -98,47 +148,58 @@ pub fn widget_readings(
             unavailable: false,
             charging: reading.charging == Some(true),
             full: reading.confirmed_full(),
-            low_threshold: settings.profile(kind).low_threshold,
+            low_threshold: settings
+                .battery_profile_for(kind.profile_id())
+                .low_threshold,
             estimated: reading.estimated,
+            checked_at: reading.checked_at,
+            charge_known: reading.charging.is_some(),
             ..Default::default()
         });
     }
     for reading in snapshot.connected_bluetooth(now) {
-        let id = reading.profile_id();
-        if !settings.detected_visible(&id) {
+        let id = snapshot.bluetooth_profile_id(reading, now, settings);
+        if !settings.profile_visible(&id) {
             continue;
         }
         let name = settings.detected_name(&id, &reading.name).to_owned();
+        let low_threshold = settings.battery_profile_for(&id).low_threshold;
         readings.push(WidgetReading {
             id: id.into_owned(),
             name,
             detail: reading
                 .percent
                 .map_or_else(|| "Battery unavailable".into(), |level| format!("{level}%")),
-            connection: "Bluetooth",
+            connection: Connection::Bluetooth,
             glyph: DeviceGlyph::for_bluetooth(&reading.name, reading.kind),
             level: reading.percent.unwrap_or_default(),
+            checked_at: snapshot.bluetooth_checked_at,
             unavailable: reading.percent.is_none(),
-            low_threshold: settings.low_threshold,
+            low_threshold,
             ..Default::default()
         });
     }
-    for input in snapshot.connected_inputs(now) {
-        let id = input.profile_id();
-        if !settings.detected_visible(&id) {
+    for input in snapshot.preferred_inputs(now) {
+        let id = snapshot.input_profile_id(input, now, settings);
+        if !settings.profile_visible(&id) {
             continue;
         }
         let name = settings.detected_name(&id, &input.name).to_owned();
         let battery = input.battery;
         let coarse = input.status.level_label();
-        readings.push(WidgetReading {
+        let low_threshold = settings.battery_profile_for(&id).low_threshold;
+        let reading = WidgetReading {
             id: id.into_owned(),
             name,
-            glyph: DeviceGlyph::for_detected(&input.name, input.kind, input.connection()),
-            connection: input.connection().label(),
+            glyph: if input.earbuds.is_some() {
+                DeviceGlyph::Earbuds
+            } else {
+                DeviceGlyph::for_detected(&input.name, input.kind, input.connection())
+            },
+            connection: input.connection(),
             unavailable: battery.is_none(),
             coarse,
-            low_threshold: settings.low_threshold,
+            low_threshold,
             level: battery.map_or(0, |reading| reading.percent),
             full: battery
                 .is_some_and(|reading| reading.charge == InputCharge::Full && !reading.stale),
@@ -147,8 +208,20 @@ pub fn widget_readings(
             stale: battery.is_some_and(|reading| reading.stale),
             estimated: battery.is_some_and(|reading| reading.estimated),
             pinned: false,
+            glyph_accent: None,
+            metric: None,
+            order: None,
+            checked_at: battery.map_or(0, |reading| reading.checked_at),
+            charge_known: battery.is_some_and(|b| b.charge != InputCharge::Unknown),
+            earbuds: input.earbuds,
             detail: battery.map_or_else(
-                || coarse.unwrap_or("Battery unavailable").to_owned(),
+                || {
+                    if input.status == wireless_battery_monitor::preferences::InputStatus::Asleep {
+                        "Device asleep".into()
+                    } else {
+                        coarse.unwrap_or("Battery unavailable").to_owned()
+                    }
+                },
                 |reading| {
                     let prefix = if reading.estimated { "~" } else { "" };
                     if reading.stale {
@@ -166,13 +239,48 @@ pub fn widget_readings(
                     }
                 },
             ),
-        });
+        };
+        readings.push(reading);
+    }
+    settings.retain_preferred_links(
+        &mut readings,
+        |reading| &reading.id,
+        |reading| {
+            (
+                !reading.unavailable && !reading.stale,
+                reading.earbuds.is_some(),
+                !reading.unavailable,
+                reading.coarse.is_some(),
+            )
+        },
+    );
+    for reading in &mut readings {
+        let profile = settings.linked_profile(&reading.id);
+        if profile == reading.id {
+            continue;
+        }
+        if let Some(kind) = DeviceKind::ALL
+            .into_iter()
+            .find(|kind| kind.profile_id() == profile)
+        {
+            reading.name = settings.device_name(kind).to_owned();
+            reading.low_threshold = settings.profile(kind).low_threshold;
+        } else {
+            reading.name = settings.detected_name(profile, &reading.name).to_owned();
+            reading.low_threshold = settings.detected_battery_profile(profile).low_threshold;
+        }
+        reading.id = profile.to_owned();
     }
     readings.sort_by_key(|reading| {
-        device_order(
-            settings.placement(&reading.id).pinned,
-            reading.low(),
-            (!reading.unavailable).then_some(reading.level),
+        let placement = settings.placement(&reading.id);
+        (
+            !placement.pinned,
+            placement.order.unwrap_or(u16::MAX),
+            device_order(
+                placement.pinned,
+                reading.low(),
+                (!reading.unavailable).then_some(reading.level),
+            ),
         )
     });
     readings
@@ -193,8 +301,13 @@ pub fn readings_for_display(
                 placement.taskbar
             })
             .unwrap_or(edge || !reading.unavailable || reading.coarse.is_some());
-            visible.then(|| WidgetReading {
+            (visible && (!reading.stale || settings.show_last_battery)).then(|| WidgetReading {
+                glyph: placement
+                    .icon
+                    .map_or(reading.glyph, crate::icon::DeviceGlyph::for_input),
+                glyph_accent: placement.icon_accent,
                 pinned: placement.pinned,
+                order: placement.order,
                 ..reading.clone()
             })
         })
@@ -218,6 +331,7 @@ struct Layout {
     panel_width: i32,
     reveal: i32,
     progress: Vec<u16>,
+    rings: bool,
 }
 
 struct RingMotion {
@@ -241,26 +355,153 @@ struct WidgetState {
     readings: Vec<WidgetReading>,
     motion: BTreeMap<String, RingMotion>,
     edge: bool,
-    reveal: f32,
-    last_frame: Instant,
+    edge_motion: EdgeMotion,
+    edge_click_until: Option<Instant>,
     created_at: Instant,
-    keep_open_until: Instant,
     shown: bool,
     render_failed: bool,
     last_layout: Option<Layout>,
     hover: crate::edge_hover::Hover,
+    pinned_hover: Option<String>,
+    display: Option<Display>,
     taskbar_geometry: Option<(HWND, [i32; 4], u32)>,
     taskbar_hidden_since: Option<Instant>,
+    tray_fallback: bool,
     strip: HWND,
     strip_parent: HWND,
     anchor: TaskbarAnchor,
-    emit: Box<dyn Fn(WidgetEvent)>,
+    emit: Rc<dyn Fn(WidgetEvent)>,
+    menu_open: bool,
+    primary_pressed: bool,
 }
 
 /// Owns the edge window or a taskbar controller and its Explorer child strip.
 pub struct TaskbarWidget {
     hwnd: HWND,
+    device_notifications: HDEVNOTIFY,
     state: Box<RefCell<WidgetState>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Display {
+    pub id: String,
+    pub name: String,
+    pub primary: bool,
+    monitor: isize,
+    taskbar: isize,
+}
+
+impl Display {
+    pub fn has_taskbar(&self) -> bool {
+        self.taskbar != 0
+    }
+}
+
+pub fn displays() -> Vec<Display> {
+    unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
+        let mut info: MONITORINFOEXW = zeroed();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(handle, (&mut info as *mut MONITORINFOEXW).cast()) == 0 {
+            return 1;
+        }
+        let wide_text = |data: &[u16]| {
+            String::from_utf16_lossy(
+                &data[..data.iter().position(|&v| v == 0).unwrap_or(data.len())],
+            )
+        };
+        let primary = info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0;
+        let mut device: DISPLAY_DEVICEW = zeroed();
+        device.cb = size_of::<DISPLAY_DEVICEW>() as u32;
+        let found = EnumDisplayDevicesW(
+            info.szDevice.as_ptr(),
+            0,
+            &mut device,
+            EDD_GET_DEVICE_INTERFACE_NAME,
+        ) != 0;
+        let system_name = wide_text(&info.szDevice);
+        let hardware_id = if found {
+            wide_text(&device.DeviceID)
+        } else {
+            String::new()
+        };
+        let name = if found {
+            wide_text(&device.DeviceString)
+        } else {
+            String::new()
+        };
+        let id = wireless_battery_monitor::preferences::local_id(
+            "display-",
+            if hardware_id.is_empty() {
+                system_name.as_bytes()
+            } else {
+                hardware_id.as_bytes()
+            },
+        );
+        let label = if primary {
+            "Primary".to_owned()
+        } else {
+            let index = system_name
+                .rsplit(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap_or("");
+            format!("Display {index}")
+        };
+        let name = if name.is_empty() {
+            label
+        } else {
+            format!("{label} · {name}")
+        };
+        (&mut *(data as *mut Vec<Display>)).push(Display {
+            id,
+            name,
+            primary,
+            monitor: handle as isize,
+            taskbar: 0,
+        });
+        1
+    }
+    let mut list = Vec::<Display>::new();
+    unsafe {
+        EnumDisplayMonitors(
+            null_mut(),
+            null(),
+            Some(collect),
+            (&mut list as *mut Vec<Display>) as LPARAM,
+        );
+        for slot in 0..=secondary_count() {
+            let taskbar = taskbar_for(slot);
+            if taskbar.is_null() {
+                continue;
+            }
+            let monitor = MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST) as isize;
+            if let Some(display) = list.iter_mut().find(|display| display.monitor == monitor) {
+                display.taskbar = taskbar as isize;
+            }
+        }
+    }
+    list.sort_by_key(|display| (!display.primary, display.name.clone()));
+    list
+}
+
+pub fn with_system_usage(
+    mut devices: Vec<WidgetReading>,
+    values: [Option<u8>; 3],
+) -> Vec<WidgetReading> {
+    devices.extend(
+        ["CPU", "GPU", "RAM"]
+            .into_iter()
+            .zip(values)
+            .map(|(name, level)| WidgetReading {
+                id: format!("system-{name}"),
+                name: name.into(),
+                metric: Some(name),
+                detail: level.map_or_else(|| "Unavailable".into(), |v| format!("{v}% usage")),
+                unavailable: level.is_none(),
+                level: level.unwrap_or_default(),
+                ..Default::default()
+            }),
+    );
+    devices
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -346,17 +587,21 @@ impl TaskbarWidget {
             render_failed: false,
             last_layout: None,
             hover: Default::default(),
+            pinned_hover: None,
+            display: None,
             taskbar_geometry: None,
             taskbar_hidden_since: None,
+            tray_fallback: false,
             strip: null_mut(),
             strip_parent: null_mut(),
             anchor: TaskbarAnchor::default(),
             edge,
-            reveal: 0.0,
-            last_frame: Instant::now(),
+            edge_motion: EdgeMotion::default(),
+            edge_click_until: None,
             created_at: Instant::now(),
-            keep_open_until: Instant::now(),
-            emit: Box::new(emit),
+            emit: Rc::new(emit),
+            menu_open: false,
+            primary_pressed: false,
         }));
         unsafe {
             let class = wide(if edge {
@@ -372,7 +617,7 @@ impl TaskbarWidget {
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
                 ..zeroed()
             };
-            if RegisterClassW(&wc) == 0 {
+            if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return None;
             }
             let hwnd = CreateWindowExW(
@@ -398,18 +643,43 @@ impl TaskbarWidget {
             if hwnd.is_null() {
                 return None;
             }
-            if SetTimer(hwnd, 1, if edge { 40 } else { 125 }, None) == 0 {
+            if SetTimer(hwnd, 1, if edge { 16 } else { 125 }, None) == 0 {
                 DestroyWindow(hwnd);
                 return None;
             }
             refresh_safely(hwnd, &mut state.borrow_mut());
-            Some(Self { hwnd, state })
+            let mut device_notifications = null_mut();
+            if !edge {
+                let filter = DEV_BROADCAST_DEVICEINTERFACE_W {
+                    dbcc_size: size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
+                    dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE,
+                    ..zeroed()
+                };
+                device_notifications = RegisterDeviceNotificationW(
+                    hwnd,
+                    (&filter as *const DEV_BROADCAST_DEVICEINTERFACE_W).cast(),
+                    DEVICE_NOTIFY_WINDOW_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES,
+                );
+            }
+            Some(Self {
+                hwnd,
+                state,
+                device_notifications,
+            })
         }
+    }
+
+    pub fn bind_display(&mut self, display: &Display) {
+        self.state.borrow_mut().display = Some(display.clone());
+    }
+
+    pub fn fallback_active(&self) -> bool {
+        self.state.borrow().tray_fallback
     }
 
     pub fn update(&mut self, mut readings: Vec<WidgetReading>, options: WidgetOptions) {
         let mut state = self.state.borrow_mut();
-        if state.edge {
+        if state.edge && !options.reduce_motion {
             let now = Instant::now();
             state
                 .motion
@@ -420,7 +690,7 @@ impl TaskbarWidget {
                     .entry(reading.id.clone())
                     .or_insert(RingMotion {
                         start: now,
-                        from: 0.0,
+                        from: f32::from(reading.level),
                         target: reading.level,
                     });
                 if motion.target != reading.level {
@@ -431,12 +701,15 @@ impl TaskbarWidget {
                     };
                 }
             }
+        } else if state.edge {
+            state.motion.clear();
         }
         if !state.edge {
             // A battery percentage change must not reorder existing taskbar icons.
             readings.sort_by_key(|reading| {
                 (
                     !reading.pinned,
+                    reading.order.unwrap_or(u16::MAX),
                     state
                         .readings
                         .iter()
@@ -456,6 +729,9 @@ impl TaskbarWidget {
 impl Drop for TaskbarWidget {
     fn drop(&mut self) {
         unsafe {
+            if !self.device_notifications.is_null() {
+                UnregisterDeviceNotification(self.device_notifications);
+            }
             KillTimer(self.hwnd, 1);
             let state = self.state.get_mut();
             destroy_strip(self.hwnd, state);
@@ -507,8 +783,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     if !matches!(
         msg,
         WM_TIMER
+            | WM_LBUTTONDOWN
             | WM_LBUTTONUP
             | WM_RBUTTONUP
+            | WM_MBUTTONUP
+            | WM_CANCELMODE
             | WM_SETTINGCHANGE
             | WM_DISPLAYCHANGE
             | WM_DPICHANGED
@@ -526,17 +805,64 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             refresh_safely(hwnd, &mut state);
             0
         }
+        WM_LBUTTONDOWN => {
+            state.primary_pressed = !state.menu_open;
+            0
+        }
         WM_LBUTTONUP => {
-            if state.edge && state.reveal < 0.95 {
-                state.keep_open_until = Instant::now() + Duration::from_millis(800);
+            if !std::mem::take(&mut state.primary_pressed) || state.menu_open {
+                return 0;
+            }
+            if state.edge
+                && state
+                    .last_layout
+                    .as_ref()
+                    .is_none_or(|layout| layout.w < layout.panel_width)
+            {
+                state.edge_click_until = Some(Instant::now() + Duration::from_millis(800));
                 refresh_safely(hwnd, &mut state);
             } else {
                 (state.emit)(WidgetEvent::Details);
             }
             0
         }
+        WM_MBUTTONUP => {
+            let target = state
+                .last_layout
+                .as_ref()
+                .and_then(hover_slot)
+                .and_then(|slot| state.last_layout.as_ref()?.readings.get(slot))
+                .map(|reading| reading.id.clone())
+                .filter(|id| !id.is_empty());
+            if target.is_some() && state.pinned_hover != target {
+                state.pinned_hover = target;
+            } else {
+                state.pinned_hover = None;
+            }
+            0
+        }
+        WM_CANCELMODE => {
+            state.primary_pressed = false;
+            DefWindowProcW(hwnd, msg, w, l)
+        }
         WM_RBUTTONUP => {
-            context_menu(hwnd, &state);
+            if state.menu_open {
+                return 0;
+            }
+            state.primary_pressed = false;
+            state.menu_open = true;
+            state.hover.hide();
+            let (edge, options, emit) = (state.edge, state.options, Rc::clone(&state.emit));
+            drop(state);
+            // Windows runs a nested message loop while a menu is open.
+            let command = context_menu(hwnd, edge, options);
+            if let Ok(mut state) = (*pointer).try_borrow_mut() {
+                state.menu_open = false;
+                state.primary_pressed = false;
+            }
+            if let Some(event) = command {
+                emit(event);
+            }
             0
         }
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
@@ -552,22 +878,52 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     }
 }
 
-unsafe fn context_menu(hwnd: HWND, state: &WidgetState) {
+unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option<WidgetEvent> {
     let menu = CreatePopupMenu();
     if menu.is_null() {
-        return;
+        return None;
     }
     AppendMenuW(menu, MF_STRING, 1, wide("Battery details").as_ptr());
     AppendMenuW(menu, MF_STRING, 4, wide("Settings").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, wide("Refresh now").as_ptr());
+    if !edge {
+        let widget = CreatePopupMenu();
+        if !widget.is_null() {
+            let flags = |checked| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+            for (index, mode) in TaskbarMode::ALL.into_iter().enumerate() {
+                AppendMenuW(
+                    widget,
+                    flags(mode == options.taskbar_mode),
+                    10 + index,
+                    wide(mode.label()).as_ptr(),
+                );
+            }
+            AppendMenuW(widget, MF_SEPARATOR, 0, null());
+            AppendMenuW(
+                widget,
+                flags(options.connection_icons),
+                14,
+                wide("Show connection icons").as_ptr(),
+            );
+            AppendMenuW(
+                widget,
+                flags(options.taskbar_background),
+                15,
+                wide("Show battery background").as_ptr(),
+            );
+            if AppendMenuW(menu, MF_POPUP, widget as usize, wide("Widget").as_ptr()) == 0 {
+                DestroyMenu(widget);
+            }
+        }
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, 3, wide("Exit").as_ptr());
     let mut cursor: POINT = zeroed();
     GetCursorPos(&mut cursor);
-    SetForegroundWindow(hwnd);
+    SetForegroundWindow(GetAncestor(hwnd, GA_ROOT));
     let chosen = TrackPopupMenu(
         menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_BOTTOMALIGN,
         cursor.x,
         cursor.y,
         0,
@@ -577,11 +933,16 @@ unsafe fn context_menu(hwnd: HWND, state: &WidgetState) {
     DestroyMenu(menu);
     PostMessageW(hwnd, WM_NULL, 0, 0);
     match chosen {
-        1 => (state.emit)(WidgetEvent::Details),
-        2 => (state.emit)(WidgetEvent::Refresh),
-        3 => (state.emit)(WidgetEvent::Exit),
-        4 => (state.emit)(WidgetEvent::Settings),
-        _ => {}
+        1 => Some(WidgetEvent::Details),
+        2 => Some(WidgetEvent::Refresh),
+        3 => Some(WidgetEvent::Exit),
+        4 => Some(WidgetEvent::Settings),
+        10..=13 => Some(WidgetEvent::Preference(WidgetPreference::Mode(
+            TaskbarMode::ALL[(chosen - 10) as usize],
+        ))),
+        14 => Some(WidgetEvent::Preference(WidgetPreference::ConnectionIcons)),
+        15 => Some(WidgetEvent::Preference(WidgetPreference::Background)),
+        _ => None,
     }
 }
 
@@ -615,8 +976,8 @@ unsafe fn visibility(hwnd: HWND, state: &mut WidgetState, visible: bool) {
     if !visible {
         state.hover.hide();
         state.last_layout = None;
-        state.reveal = 0.0;
-        state.keep_open_until = Instant::now();
+        state.edge_motion = EdgeMotion::default();
+        state.edge_click_until = None;
     }
 }
 
@@ -624,13 +985,14 @@ unsafe fn refresh_safely(hwnd: HWND, state: &mut WidgetState) {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use wireless_battery_monitor::diagnostics::Log;
 
-    if state.render_failed {
+    if state.render_failed || state.menu_open {
         return;
     }
     if catch_unwind(AssertUnwindSafe(|| refresh_layout(hwnd, state))).is_err() {
         state.render_failed = true;
         KillTimer(hwnd, 1);
         visibility(hwnd, state, false);
+        tray_fallback(state, true);
         let surface = if state.edge {
             "Screen-edge slider"
         } else {
@@ -657,7 +1019,9 @@ unsafe fn foreground_covers_monitor(hwnd: HWND, taskbar: HWND, screen: RECT) -> 
     let mut foreground_process = 0;
     let mut taskbar_process = 0;
     GetWindowThreadProcessId(foreground, &mut foreground_process);
-    GetWindowThreadProcessId(taskbar, &mut taskbar_process);
+    if !taskbar.is_null() {
+        GetWindowThreadProcessId(taskbar, &mut taskbar_process);
+    }
     if foreground_process != 0 && foreground_process == taskbar_process {
         return false;
     }
@@ -719,11 +1083,20 @@ unsafe fn taskbar_strip(controller: HWND, taskbar: HWND, state: &mut WidgetState
     state.strip
 }
 
+fn tray_fallback(state: &mut WidgetState, active: bool) {
+    let active = !state.edge && active && state.options.taskbar && !state.readings.is_empty();
+    if active != state.tray_fallback {
+        state.tray_fallback = active;
+        (state.emit)(WidgetEvent::TaskbarFallback);
+    }
+}
+
 unsafe fn taskbar_unavailable(hwnd: HWND, state: &mut WidgetState) {
     let now = Instant::now();
     let since = *state.taskbar_hidden_since.get_or_insert(now);
     if state.edge || now.duration_since(since) >= Duration::from_millis(750) {
         visibility(hwnd, state, false);
+        tray_fallback(state, true);
     }
 }
 
@@ -734,15 +1107,25 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
         state.options.taskbar
     };
     if !enabled {
+        tray_fallback(state, false);
         visibility(hwnd, state, false);
         return;
     }
     let visible_count = state.readings.len() as i32;
     if visible_count == 0 {
+        tray_fallback(state, false);
         visibility(hwnd, state, false);
         return;
     }
-    let taskbar = taskbar_for(state.options.monitor_slot);
+    if !state.edge && state.options.taskbar_mode == TaskbarMode::Tray {
+        visibility(hwnd, state, false);
+        tray_fallback(state, true);
+        return;
+    }
+    let taskbar = state.display.as_ref().map_or_else(
+        || taskbar_for(state.options.monitor_slot),
+        |display| display.taskbar as HWND,
+    );
     let tray = if taskbar.is_null() {
         null_mut()
     } else {
@@ -750,25 +1133,46 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
     };
     let mut bar: RECT = zeroed();
     let mut notify: RECT = zeroed();
-    if taskbar.is_null() || IsWindowVisible(taskbar) == 0 || GetWindowRect(taskbar, &mut bar) == 0 {
+    if !state.edge
+        && (taskbar.is_null()
+            || IsWindowVisible(taskbar) == 0
+            || GetWindowRect(taskbar, &mut bar) == 0)
+    {
         taskbar_unavailable(hwnd, state);
         return;
     }
     let mut monitor: MONITORINFO = zeroed();
     monitor.cbSize = size_of::<MONITORINFO>() as u32;
-    if GetMonitorInfoW(
-        MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST),
-        &mut monitor,
-    ) == 0
-    {
+    let display = if let Some(display) = &state.display {
+        display.monitor as HMONITOR
+    } else if taskbar.is_null() {
+        MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)
+    } else {
+        MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST)
+    };
+    if GetMonitorInfoW(display, &mut monitor) == 0 {
         taskbar_unavailable(hwnd, state);
         return;
     }
-    if foreground_covers_monitor(hwnd, taskbar, monitor.rcMonitor) {
+    if state.edge && foreground_covers_monitor(hwnd, taskbar, monitor.rcMonitor) {
         visibility(hwnd, state, false);
         return;
     }
-    let dpi = GetDpiForWindow(taskbar).max(96);
+    let dpi = if taskbar.is_null() {
+        let (mut x, mut y) = (96, 96);
+        if GetDpiForMonitor(display, MDT_EFFECTIVE_DPI, &mut x, &mut y) < 0 {
+            96
+        } else {
+            x.max(96)
+        }
+    } else {
+        GetDpiForWindow(taskbar).max(96)
+    };
+    let mut rings = false;
+    let mut edge_frame = EdgeFrame {
+        opening: 0.0,
+        fill: 1.0,
+    };
     let (x, y, w, h, cell, scale, panel_width, reveal) = if state.edge {
         let work = monitor.rcWork;
         let scale = state.options.scale;
@@ -781,7 +1185,7 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
             return;
         }
         let panel_height = cell * available + px(10, dpi);
-        let grip_width = px(6, dpi);
+        let grip_width = px((6 * i32::from(scale) + 50) / 100, dpi);
         let grip_height = px(50, dpi);
         let half_height = (panel_height.max(grip_height) + 1) / 2;
         let middle = work.top
@@ -800,18 +1204,19 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
             && (cursor.y - middle).abs()
                 <= grip_height.max(state.last_layout.as_ref().map_or(0, |layout| layout.h)) / 2;
         let now = Instant::now();
-        if over_panel {
-            state.keep_open_until = now + Duration::from_millis(380);
-        }
-        let moving = (now.duration_since(state.last_frame).as_secs_f32() / 0.16).min(1.0);
-        state.last_frame = now;
-        if now < state.keep_open_until {
-            state.reveal = (state.reveal + moving).min(1.0);
-        } else {
-            state.reveal = (state.reveal - moving).max(0.0);
-        }
-        let ease = state.reveal * state.reveal * (3.0 - 2.0 * state.reveal);
-        let reveal = ((panel_width - grip_width) as f32 * ease).round() as i32;
+        let pinned = state.edge_click_until.is_some_and(|until| now < until)
+            || state
+                .pinned_hover
+                .as_ref()
+                .is_some_and(|id| state.readings.iter().any(|r| &r.id == id));
+        edge_frame = state.edge_motion.step(
+            now,
+            over_panel,
+            pinned,
+            state.options.edge_timing,
+            state.options.reduce_motion,
+        );
+        let reveal = edge_frame.reveal(panel_width, grip_width);
         let w = grip_width + reveal;
         let h = if reveal == 0 {
             grip_height
@@ -833,37 +1238,54 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
             state.taskbar_geometry = Some(geometry);
             state.anchor = TaskbarAnchor::default();
         }
-        let primary = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
-        let fallback = if taskbar != primary {
-            bar.right - px(150, dpi)
-        } else {
-            bar.right - px(250, dpi)
-        };
-        let measured = (!tray.is_null()
+        let Some(notify_left) = (!tray.is_null()
             && GetWindowRect(tray, &mut notify) != 0
             && notify.right > notify.left
             && notify.left > bar.left
             && notify.left <= bar.right
             && notify.top < bar.bottom
             && notify.bottom > bar.top)
-            .then_some(notify.left);
-        let anchor = state.anchor.position(measured, fallback, Instant::now());
+            .then_some(notify.left)
+            .or_else(|| {
+                state
+                    .display
+                    .as_ref()
+                    .filter(|d| !d.primary)
+                    .map(|_| bar.right - px(160, dpi))
+            })
+        else {
+            taskbar_unavailable(hwnd, state);
+            return;
+        };
+        // Follow a notification area that gets wider immediately. Wait for a
+        // steady measurement before giving that space back to the strip.
+        let anchor = state
+            .anchor
+            .position(Some(notify_left), notify_left, Instant::now())
+            .min(notify_left);
         let scale = state
             .options
             .scale
             .min(((h - px(4, dpi)).max(1) * 100 / px(18, dpi).max(1)) as u16)
             .max(70);
-        let cell = px((57 * i32::from(scale) + 50) / 100, dpi);
-        let right = anchor - px(i32::from(state.options.offset), dpi);
-        let slots = ((bar.right - bar.left) / 3 / cell)
-            .min((right - bar.left - px(12, dpi)) / cell)
-            .min(visible_count);
-        if slots <= 0 {
+        let standard_cell = taskbar_cell_width(scale, dpi, state.options.connection_icons);
+        let ring_cell = px(((h * 96 / dpi as i32) - 4).clamp(22, 30), dpi);
+        let right = anchor - px(i32::from(state.options.offset).max(4), dpi);
+        let available_width = ((bar.right - bar.left) / 3).min(right - bar.left - px(12, dpi));
+        let fit = match state.options.taskbar_mode {
+            TaskbarMode::Standard => {
+                taskbar_fit(visible_count, available_width, standard_cell, standard_cell)
+            }
+            TaskbarMode::Rings => taskbar_fit(visible_count, available_width, ring_cell, ring_cell),
+            _ => taskbar_fit(visible_count, available_width, standard_cell, ring_cell),
+        };
+        if fit == TaskbarFit::Tray {
             taskbar_unavailable(hwnd, state);
             return;
         }
-        state.taskbar_hidden_since = None;
-        let w = cell * slots;
+        rings = fit == TaskbarFit::Rings || state.options.taskbar_mode == TaskbarMode::Rings;
+        let cell = if rings { ring_cell } else { standard_cell };
+        let w = cell * visible_count;
         (right - w, bar.top, w, h, cell, scale, w, 0)
     };
     let light = if state.edge {
@@ -902,7 +1324,7 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
                     .motion
                     .get(&reading.id)
                     .map_or(f32::from(reading.level), |motion| motion.current(now));
-                (level * 10.0).round() as u16
+                edge_frame.progress(level)
             })
             .collect()
     } else {
@@ -924,6 +1346,7 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
         panel_width,
         reveal,
         progress,
+        rings,
     };
     let surface = if state.edge {
         hwnd
@@ -931,11 +1354,13 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
         taskbar_strip(hwnd, taskbar, state)
     };
     if surface.is_null() {
+        taskbar_unavailable(hwnd, state);
         return;
     }
     let layout_changed = state.last_layout.as_ref() != Some(&layout);
     if layout_changed {
         if !paint(surface, &layout) {
+            taskbar_unavailable(hwnd, state);
             return;
         }
     }
@@ -955,29 +1380,72 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
                 SWP_NOSIZE | SWP_NOACTIVATE,
             ) == 0
         {
+            taskbar_unavailable(hwnd, state);
             return;
         }
     }
     if layout_changed {
         state.last_layout = Some(layout);
     }
+    state.taskbar_hidden_since = None;
+    tray_fallback(state, false);
     visibility(hwnd, state, true);
-    if state.edge {
-        if let Some(layout) = state.last_layout.as_ref() {
-            update_hover(hwnd, &mut state.hover, layout, monitor.rcWork);
-        }
+    if let Some(layout) = state.last_layout.as_ref().filter(|_| !state.menu_open) {
+        update_hover(
+            hwnd,
+            &mut state.hover,
+            layout,
+            monitor.rcWork,
+            &mut state.pinned_hover,
+        );
     }
 }
 
-fn update_hover(owner: HWND, hover: &mut crate::edge_hover::Hover, layout: &Layout, work: RECT) {
+fn hover_slot(layout: &Layout) -> Option<usize> {
     let mut cursor = POINT { x: 0, y: 0 };
-    let inside = layout.w == layout.panel_width
-        && layout.reveal != 0
-        && unsafe { GetCursorPos(&mut cursor) } != 0
-        && (layout.x..layout.x + layout.w).contains(&cursor.x)
-        && (layout.y..layout.y + layout.h).contains(&cursor.y);
-    let slot = (cursor.y.saturating_sub(layout.y) / layout.cell) as usize;
-    let Some(reading) = layout.readings.get(slot).filter(|_| inside) else {
+    if (layout.edge && (layout.w != layout.panel_width || layout.reveal == 0))
+        || unsafe { GetCursorPos(&mut cursor) } == 0
+        || !(layout.x..layout.x + layout.w).contains(&cursor.x)
+        || !(layout.y..layout.y + layout.h).contains(&cursor.y)
+    {
+        return None;
+    }
+    let offset = if layout.edge {
+        cursor.y - layout.y
+    } else {
+        layout.x + layout.w - 1 - cursor.x
+    };
+    Some((offset / layout.cell) as usize)
+}
+
+fn update_hover(
+    owner: HWND,
+    hover: &mut crate::edge_hover::Hover,
+    layout: &Layout,
+    work: RECT,
+    pinned: &mut Option<String>,
+) {
+    if layout.edge && layout.reveal == 0 {
+        hover.hide();
+        return;
+    }
+    let animated = layout.edge && !layout.options.reduce_motion;
+    let timing = layout.options.edge_timing;
+    let pinned_slot = pinned
+        .as_ref()
+        .and_then(|id| layout.readings.iter().position(|r| &r.id == id));
+    if pinned_slot.is_none() {
+        *pinned = None;
+    }
+    let Some(slot) = pinned_slot.or_else(|| hover_slot(layout)) else {
+        hover.dismiss(if animated { timing.detail_ms / 2 } else { 0 });
+        return;
+    };
+    let Some(reading) = layout
+        .readings
+        .get(slot)
+        .filter(|reading| !reading.id.is_empty())
+    else {
         hover.hide();
         return;
     };
@@ -985,28 +1453,45 @@ fn update_hover(owner: HWND, hover: &mut crate::edge_hover::Hover, layout: &Layo
     let width = px(258, dpi);
     let height = px(59, dpi);
     let gap = px(8, dpi);
-    if work.right - work.left < width + layout.w + gap || work.bottom - work.top < height {
+    if work.right - work.left < width || work.bottom - work.top < height {
         hover.hide();
         return;
     }
-    let x = if layout.options.edge_side == EdgeSide::Left {
-        layout.x + layout.w + gap
+    let (x, y) = if layout.edge {
+        let x = if layout.options.edge_side == EdgeSide::Left {
+            layout.x + layout.w + gap
+        } else {
+            layout.x - width - gap
+        };
+        (
+            x,
+            layout.y + slot as i32 * layout.cell + (layout.cell - height) / 2,
+        )
     } else {
-        layout.x - width - gap
+        let x =
+            layout.x + taskbar_slot_origin(layout.w, layout.cell, slot) + (layout.cell - width) / 2;
+        let y = if layout.y - height - gap >= work.top {
+            layout.y - height - gap
+        } else {
+            layout.y + layout.h + gap
+        };
+        (x, y)
     };
-    let y = (layout.y + slot as i32 * layout.cell + (layout.cell - height) / 2)
-        .clamp(work.top, work.bottom - height);
+    let x = x.clamp(work.left, work.right - width);
+    let y = y.clamp(work.top, work.bottom - height);
     let palette = layout.options.visual_theme.palette(layout.light);
     let value = reading
         .detail
         .split(" · ")
         .next()
         .unwrap_or(&reading.detail);
-    let connection = match reading.connection {
+    let connection = match reading.connection.label() {
         "" | "Unknown" => "Connected",
         value => value,
     };
-    let status = if reading.stale {
+    let mut status = if reading.metric.is_some() {
+        reading.detail.clone()
+    } else if reading.stale {
         reading.detail.clone()
     } else if reading.low() {
         format!("{value} · Low battery")
@@ -1019,9 +1504,22 @@ fn update_hover(owner: HWND, hover: &mut crate::edge_hover::Hover, layout: &Layo
     } else {
         format!("{connection} · {value}")
     };
+    if let Some(parts) = reading.earbuds {
+        status.push_str(" · ");
+        status.push_str(&parts.summary());
+    }
+    if pinned_slot.is_some() {
+        status.push_str(" · Pinned");
+    }
     hover.show(
         owner,
         crate::edge_hover::Card {
+            id: reading.id.clone(),
+            slide_offset: if layout.options.edge_side == EdgeSide::Left {
+                -width
+            } else {
+                width
+            },
             x,
             y,
             width,
@@ -1038,6 +1536,12 @@ fn update_hover(owner: HWND, hover: &mut crate::edge_hover::Hover, layout: &Layo
                 reading_colour(layout, palette, reading)
             },
         },
+        if animated && pinned_slot.is_none() {
+            timing.detail_delay_ms
+        } else {
+            0
+        },
+        if animated { timing.detail_ms } else { 0 },
     );
 }
 
@@ -1122,7 +1626,7 @@ unsafe fn render_bitmap<T>(
     let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
     let s = |v: i32| px((v * i32::from(scale) + 50) / 100, dpi);
     let font = CreateFontW(
-        -s(13),
+        if layout.rings { -px(9, dpi) } else { -s(13) },
         0,
         0,
         0,
@@ -1154,17 +1658,81 @@ unsafe fn render_bitmap<T>(
         } else {
             (origin + s(2), (height - s(17)) / 2)
         };
+        if let Some(metric) = reading.metric {
+            let mid = height / 2;
+            let value = if reading.unavailable {
+                "—".to_owned()
+            } else {
+                format!("{}%", reading.level)
+            };
+            for (label, y0, y1) in [(metric, 0, mid), (value.as_str(), mid, height)] {
+                let text = wide(label);
+                let mut rect = RECT {
+                    left: origin,
+                    top: y0,
+                    right: origin + cell,
+                    bottom: y1,
+                };
+                DrawTextW(
+                    dc,
+                    text.as_ptr(),
+                    (text.len() - 1) as i32,
+                    &mut rect,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+            }
+            continue;
+        }
         let glyph_size = |unit| if edge { s(unit * 4 / 5) } else { s(unit) };
-        draw_glyph(dc, left, top, glyph_size, reading.glyph);
+        if !layout.rings {
+            if reading.id.is_empty() && reading.unavailable {
+                // A small battery outline identifies the strip while it has no readings.
+                Rectangle(dc, left + s(1), top + s(4), left + s(15), top + s(13));
+                MoveToEx(dc, left + s(15), top + s(7), null_mut());
+                LineTo(dc, left + s(17), top + s(7));
+                LineTo(dc, left + s(17), top + s(10));
+                LineTo(dc, left + s(15), top + s(10));
+            } else {
+                draw_glyph(dc, left, top, glyph_size, reading.glyph);
+            }
+        }
+        let icon_space =
+            if !edge && !layout.rings && options.connection_icons && !reading.id.is_empty() {
+                let space = s(15);
+                draw_connection_glyph(
+                    dc,
+                    origin + cell - space,
+                    (height - s(11)) / 2,
+                    s,
+                    reading.connection,
+                );
+                space
+            } else {
+                0
+            };
         let prefix = if reading.estimated { "~" } else { "" };
+        let level = if edge {
+            (layout.progress[slot] + 5) / 10
+        } else {
+            u16::from(reading.level)
+        };
         let label = if reading.unavailable {
             reading.coarse.unwrap_or("—").to_owned()
-        } else if reading.full {
+        } else if reading.full && (!edge || level == 100) {
             "Full".to_owned()
-        } else if reading.charging {
-            format!("{prefix}{}%⚡", reading.level)
+        } else if reading.charging && edge {
+            format!("⚡{prefix}{level}%")
         } else {
-            format!("{prefix}{}%", reading.level)
+            format!("{prefix}{level}%")
+        };
+        let label = if layout.rings {
+            if reading.unavailable {
+                "–".into()
+            } else {
+                reading.level.to_string()
+            }
+        } else {
+            label
         };
         let text = wide(&label);
         let (mut rect, align) = if edge {
@@ -1177,12 +1745,27 @@ unsafe fn render_bitmap<T>(
                 },
                 DT_CENTER,
             )
+        } else if layout.rings {
+            (
+                RECT {
+                    left: origin,
+                    top: 0,
+                    right: origin + cell,
+                    bottom: height
+                        - if reading.shows_charge() {
+                            px(8, dpi)
+                        } else {
+                            0
+                        },
+                },
+                DT_CENTER,
+            )
         } else {
             (
                 RECT {
                     left: origin + s(21),
                     top: 0,
-                    right: origin + cell - s(1),
+                    right: origin + cell - s(14) - icon_space,
                     bottom: height,
                 },
                 DT_LEFT,
@@ -1214,14 +1797,82 @@ unsafe fn render_bitmap<T>(
         let coverage = (*pixel & 0xff) as f32 / 255.0;
         if edge {
             *pixel = edge_pixel(layout, palette, x, y, coverage);
-        } else if let Some(reading) = layout.readings.get((x / cell) as usize) {
+        } else if let Some(reading) = layout.readings.get(((width - 1 - x) / cell) as usize) {
+            let plate = if options.taskbar_background {
+                let half_width = width as f32 / 2.0;
+                let half_height = height as f32 / 2.0;
+                let inset = px(2, dpi) as f32;
+                let distance = rounded_rect_distance(
+                    x as f32 + 0.5 - half_width,
+                    y as f32 + 0.5 - half_height,
+                    half_width - 0.5,
+                    (half_height - inset).max(1.0),
+                    (px(6, dpi) as f32).min((half_height - inset).max(1.0)),
+                );
+                blend_pixel(0, palette.surface, 0.9 * (0.5 - distance).clamp(0.0, 1.0))
+            } else {
+                0
+            };
+            if reading.metric.is_some() {
+                *pixel = taskbar_hit_pixel(blend_pixel(plate, palette.text, coverage));
+                continue;
+            }
             let label_start = px((21 * i32::from(layout.scale) + 50) / 100, layout.dpi);
+            if layout.rings {
+                let dx = (x % cell) as f32 + 0.5 - cell as f32 / 2.0;
+                let dy = y as f32 + 0.5 - height as f32 / 2.0;
+                let radius = (cell.min(height) as f32 / 2.0 - 2.0).max(1.0);
+                let ring = (1.55 - (dx.hypot(dy) - radius).abs()).clamp(0.0, 1.0);
+                let angle = dx.atan2(-dy).rem_euclid(std::f32::consts::TAU);
+                let ink = reading_colour(layout, palette, reading);
+                let arc = if !reading.unavailable
+                    && angle <= std::f32::consts::TAU * f32::from(reading.level.min(100)) / 100.0
+                {
+                    ink
+                } else {
+                    palette.border
+                };
+                let mut painted = blend_pixel(blend_pixel(plate, arc, ring), ink, coverage);
+                if reading.shows_charge() {
+                    let bolt_width = px(8, dpi);
+                    let bolt_height = px(9, dpi);
+                    let bolt = charging_bolt(
+                        x % cell - (cell - bolt_width) / 2,
+                        y - height / 2 + px(1, dpi),
+                        bolt_width,
+                        bolt_height,
+                    );
+                    painted = blend_pixel(painted, taskbar_charge_ink(layout.light), bolt);
+                }
+                *pixel = taskbar_hit_pixel(painted);
+                continue;
+            }
             let ink = if x % cell < label_start {
-                reading.glyph.tint(layout.light)
+                if reading.id.is_empty() && reading.unavailable {
+                    palette.accent
+                } else {
+                    reading.glyph_colour(layout.light)
+                }
+            } else if options.connection_icons
+                && x % cell >= cell - px((15 * i32::from(scale) + 50) / 100, dpi)
+            {
+                palette.muted
             } else {
                 reading_colour(layout, palette, reading)
             };
-            *pixel = blend_pixel(0, ink, coverage);
+            let mut painted = blend_pixel(plate, ink, coverage);
+            if reading.shows_charge() {
+                let connection = if options.connection_icons { s(15) } else { 0 };
+                let bolt_height = s(15).min(height);
+                let bolt = charging_bolt(
+                    x % cell - (cell - connection - s(12)),
+                    y - (height - bolt_height) / 2,
+                    s(10),
+                    bolt_height,
+                );
+                painted = blend_pixel(painted, taskbar_charge_ink(layout.light), bolt);
+            }
+            *pixel = taskbar_hit_pixel(painted);
         }
     }
     let result = use_pixels(dc, pixels);
@@ -1240,12 +1891,19 @@ impl WidgetPreview {
         ctx: &egui::Context,
         options: WidgetOptions,
         readings: Vec<WidgetReading>,
-        edge: bool,
-        expanded: bool,
+        edge_frame: Option<EdgeFrame>,
         taskbar_light: bool,
     ) -> Option<&egui::TextureHandle> {
+        let edge = edge_frame.is_some();
         let scale = options.scale;
-        let cell = ((if edge { 56 } else { 57 }) * i32::from(scale) + 50) / 100;
+        let rings = !edge && options.taskbar_mode == TaskbarMode::Rings;
+        let cell = if rings {
+            28
+        } else if edge {
+            (56 * i32::from(scale) + 50) / 100
+        } else {
+            taskbar_cell_width(scale, 96, options.connection_icons)
+        };
         let count = readings.len() as i32;
         let mut layout = Layout {
             x: 0,
@@ -1263,20 +1921,26 @@ impl WidgetPreview {
             panel_width: cell,
             reveal: 0,
             progress: Vec::new(),
+            rings,
         };
-        if edge {
+        if let Some(frame) = edge_frame {
             layout.light = options.visual_theme.is_light(match options.theme {
                 Theme::System => taskbar_light,
                 Theme::Light => true,
                 Theme::Dark => false,
             });
-            layout.w = if expanded { cell } else { 6 };
-            layout.h = if expanded { cell * count + 10 } else { 50 };
-            layout.reveal = if expanded { cell - 6 } else { 0 };
+            let grip = (6 * i32::from(scale) + 50) / 100;
+            layout.reveal = frame.reveal(cell, grip);
+            layout.w = grip + layout.reveal;
+            layout.h = if layout.reveal == 0 {
+                50
+            } else {
+                cell * count + 10
+            };
             layout.progress = layout
                 .readings
                 .iter()
-                .map(|r| u16::from(r.level) * 10)
+                .map(|r| frame.progress(f32::from(r.level)))
                 .collect();
         }
         if self
@@ -1376,7 +2040,9 @@ fn edge_pixel(layout: &Layout, palette: &Palette, x: i32, y: i32, mask: f32) -> 
             } else {
                 layout.options.accent.rgb(layout.light)
             };
-        return blend_pixel(0, accent, 0.90 * (0.5 - dist).clamp(0.0, 1.0));
+        let inner = 0.94 * (0.5 - dist).clamp(0.0, 1.0);
+        let glow = 0.24 * (1.0 - dist.max(0.0) / (2.0 * scale)).max(0.0);
+        return blend_pixel(0, accent, inner.max(glow));
     }
 
     let x = if left {
@@ -1457,9 +2123,61 @@ fn edge_pixel(layout: &Layout, palette: &Palette, x: i32, y: i32, mask: f32) -> 
     let label = if y % layout.cell >= (39.0 * scale).floor() as i32 {
         base
     } else {
-        reading.glyph.tint(layout.light)
+        reading.glyph_colour(layout.light)
     };
     blend_pixel(out, label, mask * outer)
+}
+
+fn taskbar_cell_width(scale: u16, dpi: u32, connection_icons: bool) -> i32 {
+    let units = if connection_icons { 88 } else { 73 };
+    px((units * i32::from(scale) + 50) / 100, dpi)
+}
+
+unsafe fn draw_connection_glyph(
+    dc: HDC,
+    left: i32,
+    top: i32,
+    s: impl Fn(i32) -> i32,
+    connection: Connection,
+) {
+    let line = |x1, y1, x2, y2| {
+        MoveToEx(dc, left + s(x1), top + s(y1), null_mut());
+        LineTo(dc, left + s(x2), top + s(y2));
+    };
+    match connection {
+        Connection::Bluetooth => {
+            line(6, 0, 6, 12);
+            line(6, 0, 9, 3);
+            line(9, 3, 3, 9);
+            line(3, 3, 9, 9);
+            line(9, 9, 6, 12);
+        }
+        Connection::Usb | Connection::Wired => {
+            line(6, 0, 6, 12);
+            line(4, 2, 6, 0);
+            line(6, 0, 8, 2);
+            line(3, 4, 3, 6);
+            line(3, 6, 6, 8);
+            line(9, 5, 9, 8);
+            line(9, 8, 6, 10);
+        }
+        Connection::Dongle => {
+            line(4, 1, 8, 1);
+            line(4, 1, 4, 4);
+            line(8, 1, 8, 4);
+            let brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            Rectangle(dc, left + s(3), top + s(4), left + s(10), top + s(11));
+            SelectObject(dc, brush);
+        }
+        Connection::Wireless => {
+            line(1, 4, 6, 1);
+            line(6, 1, 12, 4);
+            line(3, 7, 6, 5);
+            line(6, 5, 10, 7);
+            line(6, 9, 6, 11);
+        }
+        Connection::Unknown => {}
+    }
 }
 
 unsafe fn draw_glyph(
@@ -1606,6 +2324,7 @@ mod tests {
                 ..Default::default()
             }],
             edge: true,
+            rings: false,
             panel_width: 56,
             reveal: 50,
             progress: vec![u16::from(level) * 10],

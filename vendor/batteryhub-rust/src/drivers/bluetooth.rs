@@ -83,6 +83,15 @@ fn apply_fast_pair(s: &mut DeviceStatus, b: &ble::FastPairBattery) {
         }
     }
     s.detail = parts.join(", ");
+    if !parts.is_empty() {
+        s.buds = Some(crate::device::Buds {
+            left: b.left,
+            right: b.right,
+            left_charging: b.left_chg,
+            right_charging: b.right_chg,
+            case: (b.case >= 0).then_some((b.case, b.case_chg)),
+        });
+    }
 }
 
 struct Found {
@@ -234,7 +243,7 @@ pub fn poll(ctx: &mut PollContext) {
         if s.kind == DeviceKind::Other {
             s.kind = guess_kind(&s.name);
         }
-        if s.kind == DeviceKind::Headset
+        if matches!(s.kind, DeviceKind::Headset | DeviceKind::Earbuds)
             && let Some(&addr) = container_addr.get(cid)
         {
             let mut just_started = false;
