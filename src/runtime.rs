@@ -1,10 +1,11 @@
 //! Current-user Windows integration. Startup is explicitly controlled by Settings.
 use std::{
     collections::VecDeque,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
     mem::{size_of, zeroed},
-    os::windows::ffi::OsStrExt,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::Path,
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
@@ -156,14 +157,12 @@ pub fn take_details_page(hwnd: HWND) -> Option<DetailsPage> {
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "WirelessBatteryMonitor";
 
-fn startup_command(background: bool) -> io::Result<Vec<u16>> {
+fn startup_command() -> io::Result<Vec<u16>> {
     let exe = std::env::current_exe()?;
     let mut command = vec![b'"' as u16];
     command.extend(exe.as_os_str().encode_wide());
     command.push(b'"' as u16);
-    if background {
-        command.extend(" --background".encode_utf16());
-    }
+    command.extend(" --background".encode_utf16());
     command.push(0);
     if command.len() > 260 {
         return Err(io::Error::new(
@@ -172,6 +171,60 @@ fn startup_command(background: bool) -> io::Result<Vec<u16>> {
         ));
     }
     Ok(command)
+}
+
+fn startup_target(command: &[u16]) -> Option<OsString> {
+    let command = command.split(|&unit| unit == 0).next()?;
+    let (exe, args) = if let [34, command @ ..] = command {
+        let quote = command.iter().position(|&unit| unit == 34)?;
+        (&command[..quote], &command[quote + 1..])
+    } else {
+        command.split_at(
+            command
+                .iter()
+                .position(|&unit| matches!(unit, 9 | 32))
+                .unwrap_or(command.len()),
+        )
+    };
+    let args = String::from_utf16_lossy(args);
+    if exe.is_empty() || !matches!(args.trim(), "" | "--background") {
+        return None;
+    }
+    Some(OsString::from_wide(exe))
+}
+
+fn same_startup_executable(registered: &Path, current: &Path) -> bool {
+    let normalize = |path: &Path| {
+        let path = path.to_string_lossy().replace('/', "\\").to_lowercase();
+        if let Some(unc) = path.strip_prefix(r"\\?\unc\") {
+            format!(r"\\{unc}")
+        } else {
+            path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+        }
+    };
+    normalize(registered) == normalize(current)
+        || registered
+            .canonicalize()
+            .ok()
+            .zip(current.canonicalize().ok())
+            .is_some_and(|(registered, current)| normalize(&registered) == normalize(&current))
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn recognises_the_startup_target_despite_windows_path_formatting() {
+        let current = Path::new(r"C:\Program Files\GearDot\GearDot.exe");
+        let registered = startup_target(&wide(
+            r#""\\?\c:\PROGRAM FILES\GearDot\GEARDOT.EXE" --background"#,
+        ))
+        .unwrap();
+        assert!(same_startup_executable(Path::new(&registered), current));
+        assert!(startup_target(&wide(r#""C:\GearDot.exe" --details"#)).is_none());
+        assert!(!same_startup_executable(Path::new(r"C:\Other\GearDot.exe"), current));
+    }
 }
 
 pub fn startup_enabled() -> io::Result<bool> {
@@ -210,10 +263,18 @@ pub fn startup_enabled() -> io::Result<bool> {
             data.as_mut_ptr().cast(),
             &mut bytes,
         );
+        if result == ERROR_FILE_NOT_FOUND {
+            return Ok(false);
+        }
         if result != 0 {
             return Err(io::Error::from_raw_os_error(result as i32));
         }
-        Ok(data == startup_command(true)? || data == startup_command(false)?)
+        data.truncate(bytes as usize / 2);
+        let current = std::env::current_exe()?;
+        let Some(target) = startup_target(&data) else {
+            return Ok(false);
+        };
+        Ok(same_startup_executable(Path::new(&target), &current))
     }
 }
 
@@ -232,7 +293,7 @@ pub fn set_startup(enabled: bool) -> io::Result<()> {
     let name = wide(RUN_NAME);
     let result = unsafe {
         if enabled {
-            let command = startup_command(true)?;
+            let command = startup_command()?;
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 key.as_ptr(),

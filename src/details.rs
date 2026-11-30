@@ -3056,12 +3056,8 @@ impl DetailsCard {
                     }
                     self.original = updated.clone();
                     self.settings = updated;
-                    let message = if self.page == Page::Backup {
-                        "Backup applied."
-                    } else {
-                        "Settings saved."
-                    };
-                    self.messages[self.page as usize] = Some((true, message.into()));
+                    self.messages[self.page as usize] = (self.page == Page::Backup)
+                        .then(|| (true, "Backup applied.".into()));
                     let _ = Log::Ui.event("settings", "Settings saved");
                 }
                 Err(error) => {
@@ -3100,6 +3096,13 @@ impl DetailsCard {
                     .clicked()
                 {
                     self.save_settings();
+                }
+                if ui.button("Restore defaults").clicked() {
+                    self.settings = Settings::default();
+                    self.messages[self.page as usize] = Some((
+                        true,
+                        "Defaults loaded. Click Save settings to apply.".into(),
+                    ));
                 }
             });
         });
@@ -3268,15 +3271,6 @@ impl DetailsCard {
                     CheckControl::new(&mut self.settings.start_with_windows, "Start with Windows"),
                 )
                 .on_disabled_hover_text("Available in the installed edition.");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Restore defaults").clicked() {
-                        self.settings = Settings::default();
-                        self.messages[self.page as usize] = Some((
-                            true,
-                            "Defaults loaded. Click Save settings to apply.".into(),
-                        ));
-                    }
-                });
             });
             setting_row(ui, "Refresh interval", |ui, label| {
                 ui.add(
