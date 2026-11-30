@@ -4,7 +4,7 @@
   <img src="assets/geardot.svg" width="96" alt="GearDot logo">
 </p>
 
-<p align="center">Battery and connection status for compatible peripherals on Windows.</p>
+<p align="center">See the battery level and connection type of your devices from the Windows taskbar.</p>
 
 <p align="center">
   <a href="https://github.com/SymbianDevAhmed/GearDot/releases/latest"><strong>Download for Windows</strong></a>
@@ -32,22 +32,22 @@ Screenshots are from GearDot development builds. Available readings and controls
 
 ## Quick start
 
-1. Download an installer or the Portable ZIP from [GitHub Releases](https://github.com/SymbianDevAhmed/GearDot/releases/latest).
-2. Run the installer, or extract the full ZIP and open `GearDot.exe`.
-3. Connect a compatible device, then click the GearDot icon in the Windows notification area to see its reading.
+Choose a package for **Windows 10 or 11 (64-bit)**.
 
-| Package | Choose it when |
+| Download | How to use it |
 |---|---|
-| **EXE installer** · `GearDot-Setup-x64.exe` | You want the guided installation. |
-| **MSI installer** · `GearDot-Setup-x64.msi` | You want to install with Windows Installer. |
-| **Portable ZIP** | You want to run GearDot directly from an extracted folder. |
+| [**EXE installer**](https://github.com/SymbianDevAhmed/GearDot/releases/latest/download/GearDot-Setup-x64.exe) | Run the setup wizard. |
+| [**Portable ZIP**](https://github.com/SymbianDevAhmed/GearDot/releases/latest/download/GearDot-Portable.zip) | Extract the whole ZIP to a folder and run `GearDot.exe` from that folder. |
+| [**MSI installer**](https://github.com/SymbianDevAhmed/GearDot/releases/latest/download/GearDot-Setup-x64.msi) | Open the package with Windows Installer. |
+
+Connect a compatible device, then click the **GearDot icon** in the Windows notification area near the clock to see its battery and connection status.
 
 ## Features
 
 - **Devices and earbuds.** View battery and connection status, pin devices and see separate left, right and case levels when reported.
 - **Taskbar and edge slider.** Keep battery readings visible with taskbar widgets or an edge slider. Configure each display independently.
 - **Alerts and history.** Set battery alerts and optionally record up to seven days of battery history locally.
-- **Profiles and diagnostics.** Rename and organise devices, link alternate connections, export a diagnostic report and calibrate compatible HID battery fields.
+- **Profiles and diagnostics.** Rename and organise devices, link alternate connections, export a diagnostic report and calibrate battery readings for compatible devices.
 
 See the [user guide](docs/user-guide.md) for settings, calibration, backups and troubleshooting.
 
@@ -72,11 +72,17 @@ GearDot reads compatible mice, keyboards, headsets, earbuds and controllers over
 
 To build from source on Windows, install Rust 1.99 or newer, Visual Studio Build Tools with the C++ workload, and MinGW-w64 on your PATH. Run `BUILD.cmd` from the repository root. See [contributing notes](CONTRIBUTING.md), [packaging instructions](installer/README.md), and the [changelog](CHANGELOG.md).
 
+## Developer
+
+<p align="center">
+  <a href="https://github.com/SymbianDevAhmed"><img src="https://avatars.githubusercontent.com/u/27289977?s=128" width="64" height="64" alt="Ahmed Gaber"></a><br>
+  <a href="https://github.com/SymbianDevAhmed"><strong>Ahmed Gaber</strong></a><br>
+  <sub>Creator of GearDot · @SymbianDevAhmed</sub>
+</p>
+
 ## Licence and credits
 
 GearDot is released under the [GNU General Public License v3 or later](LICENSE). See the [third-party notices](THIRD-PARTY-NOTICES.txt) and [vendored source revisions](vendor/README.md) for the bundled components.
 
 > [!NOTE]
 > GearDot is an independent project. Device models and manufacturer names are listed for compatibility reference. All trademarks belong to their respective owners.
-
-**Author:** Ahmed Gaber
