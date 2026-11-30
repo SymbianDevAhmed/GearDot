@@ -1,0 +1,63 @@
+# GearDot user guide
+
+## Download and run
+
+Download a Windows 10 or 11 x64 package from [GitHub Releases](https://github.com/SymbianDevAhmed/GearDot/releases/latest).
+
+| Package | How to use it |
+|---|---|
+| **EXE installer** | Run `GearDot-Setup-x64.exe` and choose the installation folder in the wizard |
+| **MSI installer** | Run `GearDot-Setup-x64.msi` to install through Windows Installer |
+| **Portable ZIP** | Extract the full ZIP to a writable folder and run `GearDot.exe` |
+
+Choose one installer. The EXE opens a classic setup wizard. Both installers let you choose the installation folder and select **Launch GearDot** at the end. Run the same installer again to **Repair** or **Uninstall**.
+
+For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetControl.exe` alongside `GearDot.exe`. Right-click the notification-area icon and choose **Exit** before installing an update. If you installed a preview with a higher version number, uninstall it in **Settings → Apps** before installing the stable release.
+
+## Using GearDot
+
+1. Connect a peripheral by USB, receiver or Bluetooth. Click the notification-area icon to open **Devices**. GearDot scans when connections change. Use the refresh button to scan manually.
+2. Use the **pin** button to keep a device at the top. Use the **pencil** menu to rename it, link another connection, copy its device report, or open battery history when available.
+3. Open **Earbuds** for component batteries, Pin, Disconnect and supported noise modes. Right-click the notification-area icon or taskbar strip for Battery details, Settings, Refresh now, Widget and Exit.
+4. For a missing device or incorrect reading, open **Diagnostics** and copy the report. Include the model, connection type and expected reading when [opening a GitHub issue](https://github.com/SymbianDevAhmed/GearDot/issues).
+
+| Where | Options |
+|---|---|
+| **Controls** | Toggle widgets, mute alerts, enable independent displays and open HID battery calibration. To calibrate, capture reference percentages at least five points apart. GearDot saves the mapping if both point to one matching HID field. |
+| **Settings → Appearance** | Theme, transparency, Devices background, compact cards, reduced motion, last-known battery and optional system readings in Devices. |
+| **Settings → General** | Refresh interval from 15 to 300 seconds. Start with Windows in installed packages. |
+| **Settings → Device profiles** | Rename, pin, hide, or choose widget visibility. Configure per-device alerts and custom polling for compatible built-in readers. |
+| **Settings → Taskbar indicator** | Layout, size, placement, background, connection icons, system readings, charging animation and tray battery selection. |
+| **Settings → Screen-edge slider** | Display, edge, size, position, accent, charging animation, hover delay and detail animation timing. |
+| **Settings → Notifications** | Low-battery threshold, notification types, sounds and a test notification. |
+| **Diagnostics** | Rescan, copy a report, open logs, inspect device readers and enable local battery history. |
+| **Backup** | Export, open the backup folder, load a backup and confirm the restore. |
+
+Use **Save settings** to apply changes in Settings. **Restore defaults** loads the defaults for review. GearDot prompts you to save or discard pending changes when leaving Settings.
+
+## Supported devices
+
+| Added or expanded coverage | Models and connections |
+|---|---|
+| **VXE MAD R series** | MAD R, MAD R+, MAD R Major and MAD R Major+. Matching 1K or 8K receivers and USB. A shared hardware ID may need manual variant selection in the device profile. |
+| **Mice** | ELECOM BlueLED (Bluetooth), Ninjutso Sora V3, Corsair SABRE v3 PRO, Rapoo VT9 PRO 1K, VT9 Air, VT3SE, and additional endpoints for Pulsar Fusion2, LAMZU, MCHOSE and ATK Holtek/NearLink. |
+| **Keyboards** | Selected VGN V98 Pro V3, V87 V2, N75 V2 and V108 endpoints. Additional compatible HID catalogue and Rongyuan receiver entries. |
+| **Headsets** | Sony Gold, Platinum and PULSE 3D receivers, Logitech G325 LIGHTSPEED, and the Razer BlackShark V2 Pro PlayStation fallback. The Logitech G435 receiver provides a voltage-based estimate. |
+| **Controllers** | Nintendo Joy-Con L/R via Bluetooth HID and compatible NVIDIA SHIELD Controller HID endpoints. |
+| **Earbuds** | Huawei FreeArc and FreeBuds 6i, Pro 4 and Pro 5, Soundcore Life P2 Mini and K20i, Motorola Moto Buds family, Baseus Eli 10i Fit, and compatible Apple, Beats, Samsung, Nothing, CMF, Sony, SteelSeries and Fast Pair models. |
+
+See the [device compatibility guide](device-support.md) for models, USB IDs and connection requirements, the [earbud guide](earbud-support.md) for component coverage, and the [device reference audit](device-reference-audit.md) for catalogue comparisons.
+
+| Reading | Meaning |
+|---|---|
+| **72%** | A percentage from Windows, the device or a supported reader. |
+| **~70%** | An estimate from device data, such as stepped Apple or Soundcore telemetry or the G435 receiver voltage. |
+| **Low / Medium / Full** | The device reports a qualitative level. |
+| **Overall battery** | A combined earbud reading when individual readings are unavailable. |
+| **No reading / Battery unavailable** | GearDot has no supported reading for that component or device. |
+
+**USB**, **Dongle**, **Bluetooth** and **Wireless** describe the detected connection. A device can expose different readings over different connections. Wired-only devices appear without a battery level.
+
+### Earbud controls
+
+GearDot implements experimental **Off**, **Transparency** and **Noise cancelling** controls for FreeBuds 6i, FreeBuds Pro 4 and Pro 5. The app updates the selected mode after the device confirms it. The Pro 4 and Pro 5 implementations still need live GearDot verification on Windows. [OpenFreebuds Pro 4 Windows notes](https://github.com/melianmiko/OpenFreebuds/blob/main/docs/devices/HUAWEI_FreeBuds_Pro_4.md) · [HuaweiPods protocol reference](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/DeviceCapabilities.kt)
