@@ -72,17 +72,13 @@ GearDot reads compatible mice, keyboards, headsets, earbuds and controllers over
 
 To build from source on Windows, install Rust 1.99 or newer, Visual Studio Build Tools with the C++ workload, and MinGW-w64 on your PATH. Run `BUILD.cmd` from the repository root. See [contributing notes](CONTRIBUTING.md), [packaging instructions](installer/README.md), and the [changelog](CHANGELOG.md).
 
-## Developer
-
-<p align="center">
-  <a href="https://github.com/SymbianDevAhmed"><img src="https://avatars.githubusercontent.com/u/27289977?s=128" width="64" height="64" alt="Ahmed Gaber"></a><br>
-  <a href="https://github.com/SymbianDevAhmed"><strong>Ahmed Gaber</strong></a><br>
-  <sub>Creator of GearDot · @SymbianDevAhmed</sub>
-</p>
-
 ## Licence and credits
 
 GearDot is released under the [GNU General Public License v3 or later](LICENSE). See the [third-party notices](THIRD-PARTY-NOTICES.txt) and [vendored source revisions](vendor/README.md) for the bundled components.
 
 > [!NOTE]
 > GearDot is an independent project. Device models and manufacturer names are listed for compatibility reference. All trademarks belong to their respective owners.
+
+## Developer
+
+**[Ahmed Gaber](https://github.com/SymbianDevAhmed)** · Creator of GearDot
