@@ -122,7 +122,13 @@ impl BatteryHistory {
                 )
             })
             .collect();
-        fs::write(path, csv)
+        // Write then rename, so a crash or power loss mid-write cannot truncate the history.
+        let temporary = path.with_extension(format!("csv.{}.tmp", std::process::id()));
+        let result = fs::write(&temporary, csv).and_then(|()| fs::rename(&temporary, &path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
     }
 
     pub fn export_csv(&self) -> io::Result<PathBuf> {
