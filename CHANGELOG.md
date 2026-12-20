@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Skip a MAD R reply with an out-of-range voltage and keep waiting for a valid reply, instead of ending the read with an error.
+- Write the battery history file through a temporary file, so a crash or power loss mid-write cannot truncate it.
+- Give each CSV export its own file name, so two exports in the same second no longer overwrite each other.
+- Add edge-case tests for the voltage curve, G435 and MAD R reports, HID calibration and battery forecasts.
+- Remove the obsolete v0.1.0 publish workflow and the unused `BatteryReading::is_low`.
+- Rename the contributor guide to `docs/adding-devices.md` and link it to the device compatibility list.
+
 ## 1.0.0 — first stable release
 
 - Save settings without a success banner, move Restore defaults next to Save, and recognise the installed Windows startup path.
