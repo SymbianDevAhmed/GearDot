@@ -27,4 +27,4 @@ Include the app version, Windows version, device model/connection type, reproduc
 
 ## Hardware support
 
-See [Device support](docs/DEVICE_SUPPORT.md) for the adapter contract and validation expectations.
+See [Adding device support](docs/adding-devices.md) for the adapter contract and validation expectations.

@@ -137,9 +137,6 @@ impl BatteryReading {
     pub fn percentage(self) -> u8 {
         self.percentage
     }
-    pub fn is_low(self) -> bool {
-        self.percentage < 20
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
