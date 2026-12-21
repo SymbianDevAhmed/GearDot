@@ -1,7 +1,7 @@
 //! The device factory keeps protocol-specific construction out of the UI.
 use crate::battery::{BatteryError, BatteryReading, BatterySource, Connection, DeviceKind};
 use crate::{
-    device_catalog::{self, Reader},
+    device_catalog::{self, generic_gamepad_name, Reader},
     mouse::MadRReceiver,
     receiver::G435Receiver,
 };
@@ -161,7 +161,7 @@ pub fn connected_inputs() -> InputScan {
             .or(bus_name.as_deref())
             .or(product_name);
         let profile = profile.filter(|profile| profile.matches_kind(kind));
-        let windows_name = nodes
+        let windows_names: Vec<String> = nodes
             .iter()
             .take_while(|(_, id)| id.starts_with(r"hid\") || id.starts_with(r"usb\vid_"))
             .flat_map(|(node, _)| {
@@ -172,7 +172,11 @@ pub fn connected_inputs() -> InputScan {
                 ]
             })
             .flatten()
-            .find(|name| !generic_gamepad_name(name));
+            .collect();
+        let windows_name = windows_names
+            .iter()
+            .find(|name| !generic_gamepad_name(name))
+            .cloned();
         let raw_name = (kind == InputKind::Gamepad)
             .then(|| controller_names.get(&ids))
             .flatten()
@@ -186,15 +190,14 @@ pub fn connected_inputs() -> InputScan {
             })
             .flatten()
             .map(|_| "Akko TAC75 HE");
-        let name = raw_name
-            .filter(|name| !generic_gamepad_name(name))
-            .or(windows_name.as_deref())
-            .or(product_name.filter(|name| !generic_gamepad_name(name)))
-            .or_else(|| profile.map(|profile| profile.name.as_str()))
-            .or(tac75_name)
-            .or(raw_name)
-            .or(product_name)
-            .unwrap_or(fallback);
+        let name = device_catalog::display_name(&device_catalog::NameSources {
+            raw: raw_name,
+            windows: &windows_names,
+            product: product_name,
+            catalog: profile.map(|profile| profile.name.as_str()),
+            confirmed: tac75_name,
+            fallback,
+        });
         let names = [
             Some(name),
             product_name,
@@ -346,29 +349,6 @@ fn raw_controller_names() -> std::collections::BTreeMap<(u16, u16), Option<Strin
             .or_insert_with(|| Some(name.to_owned()));
     }
     names
-}
-
-fn generic_gamepad_name(name: &str) -> bool {
-    let name = name.trim().to_ascii_lowercase();
-    [
-        "hid-compliant",
-        "usb input device",
-        "usb composite",
-        "hid keyboard",
-        "hid mouse",
-        "standard ps/2",
-        "usb controller",
-        "controller (xbox",
-        "xinput compatible",
-        "xinput controller",
-        "xbox gaming device",
-    ]
-    .iter()
-    .any(|prefix| name.starts_with(prefix))
-        || matches!(
-            name.as_str(),
-            "controller" | "game controller" | "gamepad" | "usb gamepad"
-        )
 }
 
 fn hid_instance_id(path: &str) -> Option<String> {

@@ -1,0 +1,74 @@
+name: Device report
+description: Report how GearDot works with a mouse, keyboard, headset, earbuds or controller.
+title: "Device: <brand and model>"
+labels: ["device report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One report per device and connection. A report moves the device from *Unverified* to *Reported* in the [device registry](../blob/main/docs/device-registry.md), or to *Verified* after the maintainer confirms it.
+  - type: input
+    id: model
+    attributes:
+      label: Brand and exact model
+      description: As printed on the box or the device, for example "VXE MAD R Major+".
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection used for this report
+      options:
+        - 2.4 GHz receiver (dongle)
+        - USB cable
+        - Bluetooth
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: What GearDot shows
+      options:
+        - Correct name and battery level
+        - Correct name, no battery level
+        - Wrong or generic name, battery level shown
+        - Wrong or generic name, no battery level
+        - Device not shown
+    validations:
+      required: true
+  - type: input
+    id: shown-name
+    attributes:
+      label: Name GearDot shows
+      placeholder: e.g. USB Receiver
+  - type: input
+    id: compare
+    attributes:
+      label: Battery in GearDot compared with the vendor app
+      description: Both values at the same moment, if the vendor app shows one.
+      placeholder: GearDot 64%, vendor app 65%
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      description: From the vendor app, if available.
+  - type: input
+    id: version
+    attributes:
+      label: GearDot version
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic report
+      description: In GearDot, open Diagnostics and choose "Copy diagnostic report" for this device, then paste it here.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Charging behaviour, sleep or reconnection problems, screenshots.
