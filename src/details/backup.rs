@@ -11,9 +11,10 @@ impl DetailsCard {
                 |time| format!("Last backup: {}", update::time_ago(time, unix_now())),
             );
             ui.label(egui::RichText::new(last).size(BODY_SIZE).color(muted));
-            ui.horizontal_wrapped(|ui| {
+            // Three actions side by side.
+            ui.horizontal(|ui| {
                 if ui
-                    .button("Back up now")
+                    .button("Backup")
                     .on_hover_text("Saves your saved settings as settings-backup.json")
                     .clicked()
                 {
@@ -29,15 +30,13 @@ impl DetailsCard {
                 {
                     self.export_feedback = self.restore_from_file(frame);
                 }
-            });
-            if ui
-                .link(egui::RichText::new("Open backup folder").size(BODY_SIZE))
-                .clicked()
-            {
-                if let Err(error) = Self::open_data_folder() {
-                    self.export_feedback = Some((false, format!("Cannot open folder: {error}")));
+                if ui.button("Open backup folder").clicked() {
+                    if let Err(error) = Self::open_data_folder() {
+                        self.export_feedback =
+                            Some((false, format!("Cannot open folder: {error}")));
+                    }
                 }
-            }
+            });
             self.show_feedback(ui, &self.export_feedback);
         });
     }

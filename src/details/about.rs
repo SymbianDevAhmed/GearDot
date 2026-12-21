@@ -28,18 +28,7 @@ impl DetailsCard {
                     }
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(heading("GearDot").color(accent));
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} · {edition}",
-                                    env!("CARGO_PKG_VERSION")
-                                ))
-                                .size(BODY_SIZE)
-                                .family(heading_family())
-                                .color(muted),
-                            );
-                        });
+                        ui.label(heading("GearDot").color(accent));
                         ui.label(
                             egui::RichText::new("Peripheral battery monitor")
                                 .size(BODY_SIZE)
@@ -53,6 +42,15 @@ impl DetailsCard {
                         .size(BODY_SIZE),
                 );
                 ui.add_space(4.0);
+                // Version and edition sit below the description, clear of the logo.
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Version {} · {edition}",
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .size(BODY_SIZE)
+                    .color(muted),
+                );
                 ui.horizontal_wrapped(|ui| {
                     ui.hyperlink_to(
                         egui::RichText::new("Documentation").size(BODY_SIZE),
