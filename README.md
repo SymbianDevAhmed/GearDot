@@ -55,7 +55,7 @@ Screenshots are from GearDot development builds. Available readings and controls
 - **Alerts and history.** Set battery alerts and optionally record up to seven days of battery history locally.
 - **Profiles and diagnostics.** Rename and organise devices, link alternate connections, export a diagnostic report and calibrate battery readings for compatible devices.
 
-**First use:** Open **Devices** from the notification-area icon. Pin a peripheral to keep it at the top, or open **Earbud details** under an earbud card to see which battery readings your model reports. Use **Settings** to change the tray and edge displays and select **Save settings** to apply your changes.
+**First use:** Open **Devices** from the notification-area icon. Pin a peripheral to keep it at the top, or open **Earbuds** to see which battery readings your model reports. Use **Settings** to change the tray and edge displays and select **Save settings** to apply your changes.
 
 If a device is missing or its reading looks wrong, rescan in **Diagnostics**, then copy the report with the device model and connection type. The [user guide](docs/user-guide.md) covers settings, calibration, backups and troubleshooting.
 

@@ -384,6 +384,8 @@ pub struct Settings {
     pub show_system_usage: bool,
     /// Look for a newer GearDot release once a day.
     pub check_for_updates: bool,
+    /// Show one taskbar icon per device type, listing the devices on hover.
+    pub taskbar_group_by_type: bool,
     // Older settings could contain true from the previous on-by-default setting.
     #[serde(rename = "taskbar_system_metrics_enabled")]
     pub taskbar_system_usage: bool,
@@ -441,6 +443,7 @@ impl Default for Settings {
             show_last_battery: false,
             show_system_usage: false,
             check_for_updates: true,
+            taskbar_group_by_type: true,
             taskbar_system_usage: false,
             independent_displays: false,
             display_settings: Default::default(),

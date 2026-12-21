@@ -326,7 +326,6 @@ impl DetailsCard {
     }
 
     pub(super) fn overview(&mut self, ui: &mut egui::Ui) {
-        self.update_earbud_action();
         let palette = self.palette(ui);
         let refresh = ui
             .horizontal(|ui| {
@@ -431,11 +430,6 @@ impl DetailsCard {
                 many_cards,
                 &mut reordered,
             );
-            if card.kind == DeviceGlyph::Earbuds {
-                egui::CollapsingHeader::new(egui::RichText::new("Earbud details").small())
-                    .id_salt(("earbud-details", card.profile.id()))
-                    .show(ui, |ui| self.earbud_details(ui, card, palette));
-            }
             ui.add_space(6.0);
         }
         if !without_battery.is_empty() {

@@ -298,7 +298,8 @@ impl DetailsCard {
                     }
                     self.original = updated.clone();
                     self.settings = updated;
-                    self.messages[self.page as usize] = None;
+                    self.messages[self.page as usize] =
+                        (self.page == Page::Backup).then(|| (true, "Backup applied.".into()));
                     let _ = Log::Ui.event("settings", "Settings saved");
                 }
                 Err(error) => {
@@ -740,6 +741,11 @@ impl DetailsCard {
             );
             setting_check(
                 ui,
+                &mut self.settings.taskbar_group_by_type,
+                "Show one icon per device type (hover to see each device)",
+            );
+            setting_check(
+                ui,
                 &mut self.settings.taskbar_background,
                 "Show background behind taskbar battery readings",
             );
@@ -935,9 +941,5 @@ impl DetailsCard {
                 ));
             }
         });
-        ui.add_space(14.0);
-        self.backup_section(ui);
-        ui.add_space(14.0);
-        self.about_section(ui);
     }
 }

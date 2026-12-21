@@ -30,6 +30,7 @@ mod earbuds;
 mod overview;
 mod quick_controls;
 mod settings;
+mod updates;
 mod widgets;
 
 use chrome::*;
@@ -141,9 +142,13 @@ fn age_label(seconds: u64) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Page {
     Overview,
+    Earbuds,
     QuickControls,
     Diagnostics,
     Settings,
+    Backup,
+    Updates,
+    About,
 }
 
 enum Destination {
@@ -169,7 +174,7 @@ struct DetailsCard {
     history_dialog: Option<(String, Vec<crate::history::Sample>)>,
     original: Settings,
     settings: Settings,
-    messages: [Feedback; Page::Settings as usize + 1],
+    messages: [Feedback; Page::About as usize + 1],
     checks_feedback: Feedback,
     history_feedback: Feedback,
     export_feedback: Feedback,
@@ -711,14 +716,11 @@ impl eframe::App for DetailsCard {
             .resizable(false)
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(NAVIGATION_PADDING, 14)))
             .show(ctx, |ui| {
-                if navigation_item(
-                    ui,
-                    palette,
-                    Page::Overview,
-                    "Devices",
-                    self.page == Page::Overview,
-                ) {
-                    self.request_destination(Destination::Page(Page::Overview), ctx, now);
+                // Everyday pages at the top.
+                for (page, label) in [(Page::Overview, "Devices"), (Page::Earbuds, "Earbuds")] {
+                    if navigation_item(ui, palette, page, label, self.page == page) {
+                        self.request_destination(Destination::Page(page), ctx, now);
+                    }
                 }
                 if self.demo {
                     return;
@@ -731,16 +733,31 @@ impl eframe::App for DetailsCard {
                         self.request_destination(Destination::Page(page), ctx, now);
                     }
                 }
+                // App pages at the bottom, set apart by a divider.
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    if navigation_item(
-                        ui,
-                        palette,
-                        Page::Settings,
-                        "Settings",
-                        self.page == Page::Settings,
-                    ) {
-                        self.request_destination(Destination::Page(Page::Settings), ctx, now);
+                    for (page, label) in [
+                        (Page::About, "About"),
+                        (Page::Updates, "Updates"),
+                        (Page::Backup, "Backup"),
+                        (Page::Settings, "Settings"),
+                    ] {
+                        if navigation_item(ui, palette, page, label, self.page == page) {
+                            self.request_destination(Destination::Page(page), ctx, now);
+                        }
                     }
+                    ui.add_space(4.0);
+                    let (line, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().line_segment(
+                        [
+                            line.left_center() + Vec2::new(10.0, 0.0),
+                            line.right_center() - Vec2::new(10.0, 0.0),
+                        ],
+                        Stroke::new(1.0_f32, colour(palette.border)),
+                    );
+                    ui.add_space(4.0);
                 });
             });
 
@@ -759,9 +776,13 @@ impl eframe::App for DetailsCard {
                     .id_salt(self.page)
                     .show(ui, |ui| match self.page {
                         Page::Overview => self.overview(ui),
+                        Page::Earbuds => self.earbuds_page(ui),
                         Page::QuickControls => self.quick_controls_page(ui),
                         Page::Diagnostics => self.diagnostics_page(ui),
                         Page::Settings => self.settings_page(ui, frame),
+                        Page::Backup => self.backup_page(ui),
+                        Page::Updates => self.updates_page(ui),
+                        Page::About => self.about_page(ui),
                     });
             });
         self.show_rename_device(ctx);

@@ -169,6 +169,15 @@ pub(super) fn navigation_item(
             painter.rect_stroke(phone, 2, stroke, egui::StrokeKind::Inside);
             painter.circle_filled(p(4.5, 4.9), 0.7, ink);
         }
+        Page::Earbuds => {
+            device_glyph(
+                &painter,
+                center,
+                DeviceGlyph::Earbuds,
+                ink,
+                colour(palette.background),
+            );
+        }
         Page::QuickControls => {
             painter.add(egui::Shape::line(
                 vec![
@@ -187,11 +196,44 @@ pub(super) fn navigation_item(
             painter.circle_stroke(p(-1.5, -1.5), 4.5, stroke);
             painter.line_segment([p(2.0, 2.0), p(6.0, 6.0)], stroke);
         }
+        Page::Backup => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(-6.4, -3.6), p(6.4, 6.0)),
+                1.4,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(p(-7.2, -6.6), p(7.2, -3.6)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([p(-2.0, 0.0), p(2.0, 0.0)], stroke);
+        }
         Page::Settings => {
             for (y, x) in [(-4.5, -2.5), (0.0, 2.0), (4.5, -1.0)] {
                 painter.line_segment([p(-7.0, y), p(7.0, y)], stroke);
                 painter.circle_filled(p(x, y), 2.1, ink);
             }
+        }
+        Page::Updates => {
+            // A circular arrow: refresh, check for a newer version.
+            let points: Vec<Pos2> = (0..=20)
+                .map(|step| {
+                    let angle = -2.2 + 4.6 * step as f32 / 20.0;
+                    center + Vec2::new(angle.cos(), angle.sin()) * 6.5
+                })
+                .collect();
+            let tip = *points.last().unwrap_or(&center);
+            painter.add(egui::Shape::line(points, stroke));
+            painter.line_segment([tip, tip + Vec2::new(-3.6, 0.4)], stroke);
+            painter.line_segment([tip, tip + Vec2::new(0.6, -3.6)], stroke);
+        }
+        Page::About => {
+            painter.circle_stroke(center, 7.0, stroke);
+            painter.circle_filled(p(0.0, -3.0), 0.9, ink);
+            painter.line_segment([p(0.0, 0.0), p(0.0, 3.5)], stroke);
         }
     }
     let label_bounds = bounds.shrink2(Vec2::new(5.0, 0.0));
