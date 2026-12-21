@@ -567,7 +567,7 @@ impl DetailsCard {
             Some(CardAction::CopyReport) => {
                 self.messages[self.page as usize] = Some(
                     match wireless_battery_monitor::diagnostics::report_for_device(
-                        &snapshot,
+                        snapshot,
                         now,
                         &self.original,
                         id,
