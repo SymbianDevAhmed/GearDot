@@ -284,7 +284,7 @@ impl BatteryIcon {
         let mut rgba = include_bytes!(concat!(env!("OUT_DIR"), "/tray-icon.rgba")).to_vec();
         if let Some((r, g, b)) = status {
             // The detached capsule lives in the upper-right corner of the mark.
-            for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+            for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 if index % 32 >= 22 && index / 32 < 12 && pixel[3] != 0 {
                     pixel[..3].copy_from_slice(&[r, g, b]);
                 }

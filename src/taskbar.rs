@@ -1358,11 +1358,9 @@ unsafe fn refresh_layout(hwnd: HWND, state: &mut WidgetState) {
         return;
     }
     let layout_changed = state.last_layout.as_ref() != Some(&layout);
-    if layout_changed {
-        if !paint(surface, &layout) {
-            taskbar_unavailable(hwnd, state);
-            return;
-        }
+    if layout_changed && !paint(surface, &layout) {
+        taskbar_unavailable(hwnd, state);
+        return;
     }
     if !state.edge && (layout_changed || !GetWindow(surface, GW_HWNDPREV).is_null()) {
         let mut position = POINT {
@@ -1489,9 +1487,7 @@ fn update_hover(
         "" | "Unknown" => "Connected",
         value => value,
     };
-    let mut status = if reading.metric.is_some() {
-        reading.detail.clone()
-    } else if reading.stale {
+    let mut status = if reading.metric.is_some() || reading.stale {
         reading.detail.clone()
     } else if reading.low() {
         format!("{value} · Low battery")

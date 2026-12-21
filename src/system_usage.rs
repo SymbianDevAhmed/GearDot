@@ -133,7 +133,7 @@ impl GpuCounter {
                     || !value.is_finite()
                     || value < 0.0
                     || !(start..end).contains(&address)
-                    || address % size_of::<u16>() != 0
+                    || !address.is_multiple_of(size_of::<u16>())
                 {
                     continue;
                 }

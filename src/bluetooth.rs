@@ -369,59 +369,6 @@ fn bluetooth_kind(class: u32) -> Option<InputKind> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn interprets_classic_bluetooth_device_classes() {
-        assert_eq!(bluetooth_kind(0x0404), Some(InputKind::Headset));
-        assert_eq!(bluetooth_kind(0x0540), Some(InputKind::Keyboard));
-        assert_eq!(bluetooth_kind(0x0580), Some(InputKind::Mouse));
-        assert_eq!(bluetooth_kind(0x0508), Some(InputKind::Gamepad));
-        assert_eq!(bluetooth_kind(0x0414), None);
-    }
-
-    #[test]
-    fn classic_headset_uses_connection_from_root_and_battery_from_profile() {
-        assert_eq!(
-            radio_address("aa:bb:cc:dd:ee:ff"),
-            radio_address("AABBCCDDEEFF")
-        );
-        let mut headset = Device::default();
-        headset.observe(
-            false,
-            false,
-            Some("Headset Hands-Free AG".into()),
-            Some((22, 70)),
-        );
-        headset.observe(true, true, Some("Headset".into()), None);
-        headset.observe(false, false, None, Some((12, 95)));
-        let reading = headset.reading().unwrap();
-        assert_eq!(reading.name, "Headset");
-        assert_eq!(reading.percent, Some(70));
-    }
-
-    #[test]
-    fn offline_battery_is_hidden_and_online_zero_percent_is_valid() {
-        let mut device = Device::default();
-        device.observe(true, false, None, Some((10, 100)));
-        assert!(device.reading().is_none());
-        let mut device = Device::default();
-        device.observe(true, true, None, Some((10, 0)));
-        assert_eq!(device.reading().unwrap().percent, Some(0));
-    }
-
-    #[test]
-    fn connected_device_is_detected_without_a_battery_property() {
-        let mut device = Device::default();
-        device.observe(true, true, Some("New mouse".into()), None);
-        let reading = device.reading().unwrap();
-        assert_eq!(reading.name, "New mouse");
-        assert_eq!(reading.percent, None);
-    }
-}
-
 // Keep the Windows Bluetooth APIs in a disposable process, outside the tray event loop.
 pub fn probe() -> std::io::Result<Vec<BluetoothReading>> {
     run_probe(
@@ -515,4 +462,57 @@ pub fn write_probe_response() -> Result<(), Box<dyn std::error::Error>> {
     let output = std::io::stdout();
     serde_json::to_writer(output.lock(), &readings)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interprets_classic_bluetooth_device_classes() {
+        assert_eq!(bluetooth_kind(0x0404), Some(InputKind::Headset));
+        assert_eq!(bluetooth_kind(0x0540), Some(InputKind::Keyboard));
+        assert_eq!(bluetooth_kind(0x0580), Some(InputKind::Mouse));
+        assert_eq!(bluetooth_kind(0x0508), Some(InputKind::Gamepad));
+        assert_eq!(bluetooth_kind(0x0414), None);
+    }
+
+    #[test]
+    fn classic_headset_uses_connection_from_root_and_battery_from_profile() {
+        assert_eq!(
+            radio_address("aa:bb:cc:dd:ee:ff"),
+            radio_address("AABBCCDDEEFF")
+        );
+        let mut headset = Device::default();
+        headset.observe(
+            false,
+            false,
+            Some("Headset Hands-Free AG".into()),
+            Some((22, 70)),
+        );
+        headset.observe(true, true, Some("Headset".into()), None);
+        headset.observe(false, false, None, Some((12, 95)));
+        let reading = headset.reading().unwrap();
+        assert_eq!(reading.name, "Headset");
+        assert_eq!(reading.percent, Some(70));
+    }
+
+    #[test]
+    fn offline_battery_is_hidden_and_online_zero_percent_is_valid() {
+        let mut device = Device::default();
+        device.observe(true, false, None, Some((10, 100)));
+        assert!(device.reading().is_none());
+        let mut device = Device::default();
+        device.observe(true, true, None, Some((10, 0)));
+        assert_eq!(device.reading().unwrap().percent, Some(0));
+    }
+
+    #[test]
+    fn connected_device_is_detected_without_a_battery_property() {
+        let mut device = Device::default();
+        device.observe(true, true, Some("New mouse".into()), None);
+        let reading = device.reading().unwrap();
+        assert_eq!(reading.name, "New mouse");
+        assert_eq!(reading.percent, None);
+    }
 }

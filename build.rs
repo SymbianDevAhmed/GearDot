@@ -25,11 +25,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         images.push((size, pixmap.encode_png()?));
         if matches!(size, 32 | 64) {
             let mut rgba = pixmap.data().to_vec();
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 let alpha = u32::from(pixel[3]);
-                if alpha != 0 {
-                    for channel in &mut pixel[..3] {
-                        *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                // A fully transparent pixel has no colour to un-premultiply.
+                for channel in &mut pixel[..3] {
+                    if let Some(value) = (u32::from(*channel) * 255 + alpha / 2).checked_div(alpha)
+                    {
+                        *channel = value.min(255) as u8;
                     }
                 }
             }

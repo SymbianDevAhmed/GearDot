@@ -253,7 +253,7 @@ pub fn startup_enabled() -> io::Result<bool> {
         if result != 0 {
             return Err(io::Error::from_raw_os_error(result as i32));
         }
-        if bytes > 4096 || bytes % 2 != 0 {
+        if bytes > 4096 || !bytes.is_multiple_of(2) {
             return Ok(false);
         }
         let mut data = vec![0u16; bytes as usize / 2];
@@ -369,7 +369,7 @@ impl Notifier {
         unsafe {
             let mut data = self.data();
             data.uFlags = NIF_ICON | NIF_TIP;
-            data.hIcon = LoadIconW(GetModuleHandleW(null()), 1usize as *const u16);
+            data.hIcon = LoadIconW(GetModuleHandleW(null()), std::ptr::without_provenance(1));
             fill_wide(&mut data.szTip, "GearDot");
             // Re-register if Explorer has restarted or the previous notice expired.
             if Shell_NotifyIconW(NIM_MODIFY, &data) == 0 && Shell_NotifyIconW(NIM_ADD, &data) == 0 {
@@ -544,7 +544,7 @@ fn set_compositor_acrylic(hwnd: HWND, tint: Option<[u8; 4]>) -> bool {
         return false;
     }
     let Some(symbol) =
-        (unsafe { GetProcAddress(module, b"SetWindowCompositionAttribute\0".as_ptr()) })
+        (unsafe { GetProcAddress(module, c"SetWindowCompositionAttribute".as_ptr().cast()) })
     else {
         return false;
     };
@@ -601,7 +601,15 @@ impl WindowIcons {
         }
         let load = |width, height| unsafe {
             // Resource ID 1 is the executable's multi-resolution application icon.
-            LoadImageW(module, 1usize as *const u16, IMAGE_ICON, width, height, 0) as HICON
+            // MAKEINTRESOURCE(1): an integer resource ID passed as a pointer.
+            LoadImageW(
+                module,
+                std::ptr::without_provenance(1),
+                IMAGE_ICON,
+                width,
+                height,
+                0,
+            ) as HICON
         };
         let icons = [load(metrics[0], metrics[1]), load(metrics[2], metrics[3])];
         if icons.iter().any(|icon| icon.is_null()) {
