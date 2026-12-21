@@ -733,12 +733,32 @@ impl Settings {
         write_json("settings-backup.json", &self.clone().validated())
     }
     pub fn restore_backup() -> io::Result<Self> {
-        read_json::<Self>("settings-backup.json").map(|mut settings| {
-            if settings.settings_version < SETTINGS_VERSION {
-                settings.migrate();
-            }
-            settings.validated()
-        })
+        Self::restore_backup_from(&data_dir()?.join("settings-backup.json"))
+    }
+
+    /// Reads a settings backup from any file, such as one copied from another PC.
+    /// Backups from older versions are upgraded; the file itself is not changed.
+    pub fn restore_backup_from(path: &std::path::Path) -> io::Result<Self> {
+        let mut settings: Self =
+            serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)?;
+        if settings.settings_version < SETTINGS_VERSION {
+            settings.migrate();
+        }
+        Ok(settings.validated())
+    }
+
+    /// Unix time of the last backup in the data folder, if there is one.
+    pub fn backup_time() -> Option<u64> {
+        let modified = fs::metadata(data_dir().ok()?.join("settings-backup.json"))
+            .ok()?
+            .modified()
+            .ok()?;
+        Some(
+            modified
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs(),
+        )
     }
 
     /// Brings settings saved by an older GearDot up to `SETTINGS_VERSION`.
@@ -1741,6 +1761,24 @@ mod tests {
             fs::read_to_string(dir.join("settings-v1-before-upgrade.json")).unwrap(),
             old
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_backup_from_any_folder_and_version_can_be_restored() {
+        let dir = scratch("backup-restore");
+        let file = dir.join("from-another-pc.json");
+        fs::write(&file, r#"{"low_threshold": 35}"#).unwrap();
+        let restored = Settings::restore_backup_from(&file).unwrap();
+        assert_eq!(restored.low_threshold, 35);
+        assert_eq!(restored.settings_version, SETTINGS_VERSION);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            r#"{"low_threshold": 35}"#
+        );
+        fs::write(&file, "not json").unwrap();
+        assert!(Settings::restore_backup_from(&file).is_err());
+        assert!(Settings::restore_backup_from(&dir.join("missing.json")).is_err());
         let _ = fs::remove_dir_all(dir);
     }
 

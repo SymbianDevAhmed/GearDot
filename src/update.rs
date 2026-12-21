@@ -54,20 +54,24 @@ impl UpdateState {
     }
 }
 
-/// "Last checked: never", "Last checked: just now", "Last checked: 3 h ago" or "… 2 days ago".
-pub fn last_checked_label(checked_at: u64, now: u64) -> String {
-    if checked_at == 0 {
-        return "Last checked: never".into();
-    }
-    let age = now.saturating_sub(checked_at);
-    let when = match age {
+/// "just now", "5 min ago", "3 h ago", "yesterday" or "3 days ago".
+pub fn time_ago(then: u64, now: u64) -> String {
+    let age = now.saturating_sub(then);
+    match age {
         0..60 => "just now".to_owned(),
         60..3600 => format!("{} min ago", age / 60),
         3600..86_400 => format!("{} h ago", age / 3600),
         86_400..172_800 => "yesterday".to_owned(),
         _ => format!("{} days ago", age / 86_400),
-    };
-    format!("Last checked: {when}")
+    }
+}
+
+/// "Last checked: never", "Last checked: just now", "Last checked: 3 h ago" or "… 2 days ago".
+pub fn last_checked_label(checked_at: u64, now: u64) -> String {
+    if checked_at == 0 {
+        return "Last checked: never".into();
+    }
+    format!("Last checked: {}", time_ago(checked_at, now))
 }
 
 /// Reads `major.minor.patch` from a tag such as `geardot-1.0.1`, `v1.2.0` or `1.0.0-stable`.

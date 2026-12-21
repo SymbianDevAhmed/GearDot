@@ -145,7 +145,6 @@ enum Page {
     QuickControls,
     Diagnostics,
     Settings,
-    Backup,
     About,
 }
 
@@ -733,11 +732,7 @@ impl eframe::App for DetailsCard {
                 }
                 // App pages at the bottom, set apart by a divider.
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    for (page, label) in [
-                        (Page::About, "About"),
-                        (Page::Backup, "Backup"),
-                        (Page::Settings, "Settings"),
-                    ] {
+                    for (page, label) in [(Page::About, "About"), (Page::Settings, "Settings")] {
                         if navigation_item(ui, palette, page, label, self.page == page) {
                             self.request_destination(Destination::Page(page), ctx, now);
                         }
@@ -777,7 +772,6 @@ impl eframe::App for DetailsCard {
                         Page::QuickControls => self.quick_controls_page(ui),
                         Page::Diagnostics => self.diagnostics_page(ui),
                         Page::Settings => self.settings_page(ui, frame),
-                        Page::Backup => self.backup_page(ui),
                         Page::About => self.about_page(ui),
                     });
             });

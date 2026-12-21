@@ -12,7 +12,9 @@
 - Show the time left or the time until full on device cards when battery history is on.
 - Earbuds that report one overall level no longer show empty left, case and right tiles.
 - Fold devices without a battery reading, such as wired keyboards, into a compact list at the bottom of Devices.
-- Reorganise the sidebar: everyday pages at the top, and Settings, Backup and About below a divider.
+- Reorganise the sidebar: everyday pages at the top, and Settings and About below a divider.
+- Move backup into Settings: one card with the time of the last backup, **Back up now**, and **Restore…**, which opens a backup file from this PC or another one.
+- Shorten the About page to one card with the version and edition, and a one-row update status.
 - Show one taskbar icon per device type with the lowest level; hovering lists every device. Turn it off in Settings → Taskbar indicator.
 - Give look-alike icons, such as two pairs of earbuds of one brand, different colours when they are shown separately.
 - Check GitHub for a newer release once a day, with one notification per version, a **Check now** button and a switch under About → Updates.
