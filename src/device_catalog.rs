@@ -532,6 +532,8 @@ mod tests {
             cables: Vec<&'a str>,
             reader: Reader,
             status: Status,
+            endpoints: usize,
+            verified: usize,
         }
         let sections = [
             (InputKind::Mouse, "Mice"),
@@ -548,7 +550,13 @@ mod tests {
                 cables: Vec::new(),
                 reader: profile.reader,
                 status: profile.status,
+                endpoints: 0,
+                verified: 0,
             });
+            model.endpoints += 1;
+            if profile.status == Status::Verified {
+                model.verified += 1;
+            }
             if profile.receiver {
                 model.receivers.push(&profile.id);
             } else {
@@ -567,9 +575,15 @@ mod tests {
         let count = |status| {
             models
                 .values()
-                .filter(|model| model.status == status)
+                .filter(|model| {
+                    model.status == status && (status == Status::Verified || model.verified == 0)
+                })
                 .count()
         };
+        let partly = models
+            .values()
+            .filter(|model| model.verified > 0 && model.status != Status::Verified)
+            .count();
         let mut out = String::new();
         let _ = write!(
             out,
@@ -577,17 +591,20 @@ mod tests {
              This page is generated from `assets/devices/catalog.json`. Do not edit it by hand: \
              run `GEARDOT_UPDATE_DOCS=1 cargo test` after changing the catalogue.\n\n\
              The registry holds {} USB endpoints for {} models. {} models are verified on \
-             hardware, {} are reported working and {} are unverified.\n\n\
+             hardware, {} more are partly verified, {} are reported working and {} are \
+             unverified.\n\n\
              - **Model code** is shared by every receiver and cable of one model.\n\
              - **Battery** names GearDot's built-in reader. *Shared readers* means the bundled \
              BatteryHub, W.D.B.M or HeadsetControl readers, or Windows, supply the level; \
              see [Device compatibility](device-support.md).\n\
              - **Status**: *Verified* was tested with GearDot on the device, *Reported* has an \
-             upstream or user report, and *Unverified* is listed from published IDs only.\n\n\
+             upstream or user report, and *Unverified* is listed from published IDs only. \
+             *Partly verified* means some of the model's USB IDs were tested.\n\n\
              Bluetooth devices are identified by radio identity and are not listed here.\n",
             catalog().len(),
             models.len(),
             count(Status::Verified),
+            partly,
             count(Status::Reported),
             count(Status::Unverified),
         );
@@ -626,13 +643,20 @@ mod tests {
                     Reader::MadR => "GearDot MAD R",
                     Reader::DualSenseUsb => "GearDot DualSense USB",
                 };
+                let status = if model.verified > 0 && model.status != Status::Verified {
+                    format!(
+                        "Partly verified ({} of {})",
+                        model.verified, model.endpoints
+                    )
+                } else {
+                    model.status.label().to_owned()
+                };
                 let _ = writeln!(
                     out,
-                    "| {} | `{code}` | {} | {} | {reader} | {} |",
+                    "| {} | `{code}` | {} | {} | {reader} | {status} |",
                     model.name,
                     ids(&model.receivers),
                     ids(&model.cables),
-                    model.status.label()
                 );
             }
         }

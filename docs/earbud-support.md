@@ -33,3 +33,18 @@ Pin is shared with the Devices page. Disconnect asks the Windows Bluetooth stack
 - [Soundcore K20i case indicators](https://service.soundcore.com/article-description/soundcore-K20i-Earbuds-FAQ)
 - [Google Fast Pair component notifications](https://developers.google.com/nearby/fast-pair/specifications/extensions/batterynotification)
 - [Bundled vendor readers](../vendor/wdbm-cpp/src/drivers)
+
+## Verified on hardware
+
+These Bluetooth devices were tested with GearDot 1.0.0 (`main` at `cb421ba`) on Windows on 2026-12-21. Each showed the right name, the Bluetooth connection and a battery level. Levels were not compared with the vendor apps.
+
+| Device | Battery source | Parts reported |
+|---|---|---|
+| HUAWEI FreeArc | Device | Overall, left, right, case |
+| HUAWEI FreeBuds 6i | Device | Overall, left, right, case |
+| soundcore K20i | Device | Overall |
+| Soundcore Life P2 Mini | Device or Windows | Overall |
+| Logitech G435 (Bluetooth) | Device | Overall, charging state |
+| HUAWEI MOUSE CD23 | Windows | Overall |
+
+USB devices tested in the same session are marked *Verified* in the [device registry](device-registry.md).
