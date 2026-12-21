@@ -19,7 +19,7 @@
   {"id": "046A:00EA", "name": "CHERRY MX 3.0S Wireless", "kind": "Keyboard", "receiver": true, "status": "reported", "evidence": "BatteryHub C++ README (vendor/wdbm-cpp): marked tested in the support table"},
   {"id": "046D:0A66", "name": "Logitech G533", "kind": "Headset", "receiver": true},
   {"id": "046D:0AD8", "name": "Logitech G735", "kind": "Headset", "receiver": true},
-  {"id": "046D:0ADF", "name": "Logitech G435", "kind": "Headset", "receiver": true, "reader": "G435", "status": "verified", "evidence": "Tested with GearDot 1.0.0 (main cb421ba) on Windows on 2026-12-21: correct name, connection and battery reading (about 95%, estimated from voltage); no vendor app shows this level"},
+  {"id": "046D:0ADF", "name": "Logitech G435", "kind": "Headset", "receiver": true, "reader": "G435", "status": "verified", "evidence": "Tested with GearDot 1.0.0 (main cb421ba) on Windows on 2026-12-21: correct name, connection and battery reading (about 95%, estimated from voltage), within 5 points of the 100% the headset reported over Bluetooth in the same session; only checked near full charge"},
   {"id": "046D:0AF7", "name": "Logitech PRO X 2 LIGHTSPEED", "kind": "Headset", "receiver": true},
   {"id": "046D:0B0B", "name": "Logitech Astro A50 X", "kind": "Headset", "receiver": true, "status": "reported", "evidence": "BatteryHub C++ README (vendor/wdbm-cpp): marked tested in the support table"},
   {"id": "046D:0B18", "name": "Logitech G522 LIGHTSPEED", "kind": "Headset", "receiver": true},
