@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 — 2026-12-21
 
 - Add **Report this device on GitHub…** to each device card. It opens a device report with the model, connection, version and the device's diagnostic report already filled in.
 - Version the settings file. Before an upgrade changes it, GearDot keeps a copy (`settings-v1-before-upgrade.json`). An unreadable file, or one from a newer GearDot, is also kept aside instead of being overwritten.

@@ -54,6 +54,22 @@ impl UpdateState {
     }
 }
 
+/// "Last checked: never", "Last checked: just now", "Last checked: 3 h ago" or "… 2 days ago".
+pub fn last_checked_label(checked_at: u64, now: u64) -> String {
+    if checked_at == 0 {
+        return "Last checked: never".into();
+    }
+    let age = now.saturating_sub(checked_at);
+    let when = match age {
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{} min ago", age / 60),
+        3600..86_400 => format!("{} h ago", age / 3600),
+        86_400..172_800 => "yesterday".to_owned(),
+        _ => format!("{} days ago", age / 86_400),
+    };
+    format!("Last checked: {when}")
+}
+
 /// Reads `major.minor.patch` from a tag such as `geardot-1.0.1`, `v1.2.0` or `1.0.0-stable`.
 pub fn parse_version(tag: &str) -> Option<[u32; 3]> {
     let start = tag.find(|c: char| c.is_ascii_digit())?;
@@ -143,6 +159,29 @@ mod tests {
         assert_eq!(state.to_announce("1.0.0"), None);
         assert_eq!(state.available("1.0.0"), Some("1.0.1"));
         assert_eq!(state.available("1.0.1"), None);
+    }
+
+    #[test]
+    fn last_check_is_described_in_plain_words() {
+        assert_eq!(last_checked_label(0, 500), "Last checked: never");
+        assert_eq!(last_checked_label(1_000, 1_030), "Last checked: just now");
+        assert_eq!(
+            last_checked_label(1_000, 1_000 + 5 * 60),
+            "Last checked: 5 min ago"
+        );
+        assert_eq!(
+            last_checked_label(1_000, 1_000 + 3 * 3600),
+            "Last checked: 3 h ago"
+        );
+        assert_eq!(
+            last_checked_label(1_000, 1_000 + 30 * 3600),
+            "Last checked: yesterday"
+        );
+        assert_eq!(
+            last_checked_label(1_000, 1_000 + 3 * 86_400),
+            "Last checked: 3 days ago"
+        );
+        assert_eq!(last_checked_label(2_000, 1_000), "Last checked: just now");
     }
 
     #[test]

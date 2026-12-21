@@ -24,7 +24,7 @@ impl DetailsCard {
                 });
             });
             ui.add_space(8.0);
-            ui.label(egui::RichText::new("See your connected devices and their available battery levels from the Windows tray.").size(BODY_SIZE));
+            ui.label(egui::RichText::new("See your connected devices and their battery levels from the taskbar or tray.").size(BODY_SIZE));
         });
 
         ui.add_space(13.0);
@@ -78,7 +78,7 @@ impl DetailsCard {
 
         ui.add_space(13.0);
         ui.label(
-            egui::RichText::new("Unofficial project; not affiliated with Logitech, VXE or ATK.")
+            egui::RichText::new("Independent project. Brand names belong to their owners.")
                 .size(CAPTION_SIZE)
                 .color(muted),
         );
@@ -147,6 +147,14 @@ impl DetailsCard {
                             .color(muted),
                     );
                 }
+                ui.label(
+                    egui::RichText::new(update::last_checked_label(
+                        self.update_state.checked_at,
+                        unix_now(),
+                    ))
+                    .size(CAPTION_SIZE)
+                    .color(muted),
+                );
                 // Saved at once: this page has no Save button.
                 if setting_check(
                     ui,
