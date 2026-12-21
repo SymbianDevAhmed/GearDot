@@ -89,6 +89,7 @@ pub struct TrayApp {
     details: MenuItem,
     settings_item: MenuItem,
     widget_menu: WidgetMenu,
+    mute_menu: MuteMenu,
     alerts: [AlertTracker; 2],
     detected_alerts: BTreeMap<String, AlertTracker>,
     detected_with_battery: BTreeSet<String>,
@@ -112,6 +113,32 @@ pub struct TrayApp {
     show_on_start: bool,
     update_check: Option<std::sync::mpsc::Receiver<std::io::Result<UpdateState>>>,
     next_update_check: Instant,
+}
+
+/// Tray menu items that pause alerts without opening GearDot.
+struct MuteMenu {
+    hour: MenuItem,
+    session: MenuItem,
+    resume: MenuItem,
+}
+
+impl MuteMenu {
+    fn new(active: bool) -> Self {
+        Self {
+            hour: MenuItem::new("For 1 hour", true, None),
+            session: MenuItem::new("Until GearDot exits", true, None),
+            resume: MenuItem::new("Resume alerts", active, None),
+        }
+    }
+
+    fn submenu(&self) -> Result<Submenu, tray_icon::menu::Error> {
+        let submenu = Submenu::new("Mute alerts", true);
+        submenu.append(&self.hour)?;
+        submenu.append(&self.session)?;
+        submenu.append(&PredefinedMenuItem::separator())?;
+        submenu.append(&self.resume)?;
+        Ok(submenu)
+    }
 }
 
 struct WidgetMenu {
@@ -234,6 +261,9 @@ impl TrayApp {
             details: MenuItem::new("Battery details", true, None),
             settings_item: MenuItem::new("Settings", true, None),
             widget_menu: WidgetMenu::new(&settings),
+            mute_menu: MuteMenu::new(
+                TemporaryMute::load().active(unix_now(), &snapshot.monitor_session),
+            ),
             alerts: std::array::from_fn(|_| AlertTracker::default()),
             detected_alerts: BTreeMap::new(),
             detected_with_battery: BTreeSet::new(),
@@ -285,6 +315,7 @@ impl TrayApp {
         menu.append(&self.settings_item)?;
         menu.append(&self.refresh)?;
         menu.append(&self.widget_menu.submenu()?)?;
+        menu.append(&self.mute_menu.submenu()?)?;
         menu.append(&self.quit)?;
         Ok(menu)
     }
@@ -335,7 +366,39 @@ impl TrayApp {
             self.open_details(DetailsPage::Settings);
         } else if let Some(preference) = self.widget_menu.selection(event.id()) {
             self.change_widget_preference(preference);
+        } else if event.id() == self.mute_menu.hour.id() {
+            self.set_temporary_mute(TemporaryMute::Until(unix_now() + 3600));
+        } else if event.id() == self.mute_menu.session.id() {
+            self.set_temporary_mute(TemporaryMute::Session(
+                self.snapshot.monitor_session.clone(),
+            ));
+        } else if event.id() == self.mute_menu.resume.id() {
+            self.set_temporary_mute(TemporaryMute::Off);
         }
+    }
+
+    /// Applies a temporary mute chosen from the tray menu at once.
+    fn set_temporary_mute(&mut self, mute: TemporaryMute) {
+        if let Err(error) = mute.save() {
+            let _ = Log::Monitor.event("alerts", &format!("Could not change mute: {error}"));
+            return;
+        }
+        let active = mute.active(unix_now(), &self.snapshot.monitor_session);
+        self.mute_menu.resume.set_enabled(active);
+        self.alerts_muted = self.settings.battery_alerts_muted || active;
+        if active {
+            if let Some(notifier) = self.notifier.as_mut() {
+                notifier.clear();
+            }
+        }
+        let _ = Log::Monitor.event(
+            "alerts",
+            if active {
+                "Alerts paused"
+            } else {
+                "Alerts resumed"
+            },
+        );
     }
 
     fn publish_snapshot(&mut self) {
@@ -527,8 +590,10 @@ impl TrayApp {
             self.finish_diagnostic_scan();
         }
         let updated = Settings::load();
-        let muted = updated.battery_alerts_muted
-            || TemporaryMute::load().active(wall, &self.snapshot.monitor_session);
+        let paused = TemporaryMute::load().active(wall, &self.snapshot.monitor_session);
+        // An hour-long mute ends on its own; keep "Resume alerts" in step.
+        self.mute_menu.resume.set_enabled(paused);
+        let muted = updated.battery_alerts_muted || paused;
         if muted && !self.alerts_muted {
             if let Some(notifier) = self.notifier.as_mut() {
                 notifier.clear();

@@ -178,20 +178,6 @@ pub(super) fn navigation_item(
                 colour(palette.background),
             );
         }
-        Page::QuickControls => {
-            painter.add(egui::Shape::line(
-                vec![
-                    p(1.0, -7.0),
-                    p(-5.0, 1.0),
-                    p(0.0, 1.0),
-                    p(-1.0, 7.0),
-                    p(5.0, -1.0),
-                    p(0.0, -1.0),
-                    p(1.0, -7.0),
-                ],
-                stroke,
-            ));
-        }
         Page::Diagnostics => {
             painter.circle_stroke(p(-1.5, -1.5), 4.5, stroke);
             painter.line_segment([p(2.0, 2.0), p(6.0, 6.0)], stroke);

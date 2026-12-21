@@ -12,7 +12,8 @@
 - Show the time left or the time until full on device cards when battery history is on.
 - Earbuds that report one overall level no longer show empty left, case and right tiles.
 - Fold devices without a battery reading, such as wired keyboards, into a compact list at the bottom of Devices.
-- Reorganise the sidebar: everyday pages at the top, and Settings and About below a divider.
+- Reorganise the sidebar: Devices, Earbuds and Diagnostics at the top, and Settings and About below a divider. The Controls page is gone: its toggles were already in Settings, per-display settings moved to Settings → Display settings, and temporary mute moved to the notification-area menu (**Mute alerts**).
+- Tidy Diagnostics: actions in one row, one scan summary line, one list of detected devices with the source of each level, and HID calibration folded away. Battery history moved to Settings → General.
 - Move backup into Settings: one card with the time of the last backup and three buttons: **Backup**, **Restore…** (any backup file, from this PC or another one) and **Open backup folder**.
 - Shorten the About page to one card with the version and edition, and a one-row update status.
 - Show one taskbar icon per device type with the lowest level; hovering lists every device. Turn it off in Settings → Taskbar indicator.

@@ -5,7 +5,8 @@ impl DetailsCard {
     pub(super) fn backup_section(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let palette = self.palette(ui);
         let muted = colour(palette.muted);
-        section_card(ui, "Settings backup", |ui| {
+        // Folds like the other Settings groups.
+        settings_group(ui, "Settings backup", |ui| {
             let last = Settings::backup_time().map_or_else(
                 || "Last backup: never".to_owned(),
                 |time| format!("Last backup: {}", update::time_ago(time, unix_now())),

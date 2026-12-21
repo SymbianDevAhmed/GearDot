@@ -26,9 +26,9 @@ mod about;
 mod backup;
 mod chrome;
 mod diagnostics;
+mod displays;
 mod earbuds;
 mod overview;
-mod quick_controls;
 mod settings;
 mod widgets;
 
@@ -94,7 +94,6 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         settings,
         messages: Default::default(),
         checks_feedback: None,
-        history_feedback: None,
         export_feedback: None,
         pending_scan: None,
         earbud_request: None,
@@ -142,7 +141,6 @@ fn age_label(seconds: u64) -> String {
 enum Page {
     Overview,
     Earbuds,
-    QuickControls,
     Diagnostics,
     Settings,
     About,
@@ -173,7 +171,6 @@ struct DetailsCard {
     settings: Settings,
     messages: [Feedback; Page::About as usize + 1],
     checks_feedback: Feedback,
-    history_feedback: Feedback,
     export_feedback: Feedback,
     pending_scan: Option<(String, Instant)>,
     earbud_request: EarbudRequest,
@@ -722,13 +719,14 @@ impl eframe::App for DetailsCard {
                 if self.demo {
                     return;
                 }
-                for (page, label) in [
-                    (Page::QuickControls, "Controls"),
-                    (Page::Diagnostics, "Diagnostics"),
-                ] {
-                    if navigation_item(ui, palette, page, label, self.page == page) {
-                        self.request_destination(Destination::Page(page), ctx, now);
-                    }
+                if navigation_item(
+                    ui,
+                    palette,
+                    Page::Diagnostics,
+                    "Diagnostics",
+                    self.page == Page::Diagnostics,
+                ) {
+                    self.request_destination(Destination::Page(Page::Diagnostics), ctx, now);
                 }
                 // App pages at the bottom, set apart by a divider.
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -769,7 +767,6 @@ impl eframe::App for DetailsCard {
                     .show(ui, |ui| match self.page {
                         Page::Overview => self.overview(ui),
                         Page::Earbuds => self.earbuds_page(ui),
-                        Page::QuickControls => self.quick_controls_page(ui),
                         Page::Diagnostics => self.diagnostics_page(ui),
                         Page::Settings => self.settings_page(ui, frame),
                         Page::About => self.about_page(ui),

@@ -519,6 +519,15 @@ impl DetailsCard {
                 )
                 .labelled_by(label);
             });
+            check(
+                ui,
+                &mut self.settings.battery_history,
+                "Record battery history",
+            )
+            .on_hover_text(
+                "Keeps up to seven days of readings on this PC. Needed for the time left on \
+                 device cards and for Battery history.",
+            );
         });
         settings_group(ui, "Device profiles", |ui| {
             let cards = self.device_cards(self.palette(ui), &current_snapshot(), unix_now());
@@ -715,7 +724,9 @@ impl DetailsCard {
                 "Enable taskbar indicators",
             );
             if self.settings.independent_displays {
-                ui.weak("Change individual layouts and system readings under Controls → Display settings.");
+                ui.weak(
+                    "Each display has its own layout and readings under Display settings below.",
+                );
                 return;
             }
             setting_check(
@@ -797,7 +808,7 @@ impl DetailsCard {
             );
             let independent = self.settings.independent_displays;
             if independent {
-                ui.weak("Choose the slider placement under Controls → Display settings.");
+                ui.weak("Each display has its own slider placement under Display settings below.");
             }
             let mut slider = self.settings.slider_appearance();
             ui.add_enabled_ui(self.settings.edge_widget, |ui| {
@@ -880,6 +891,7 @@ impl DetailsCard {
                 taskbar::widget_readings(&self.settings, &current_snapshot(), unix_now());
             self.widget_preview(ui, &readings, true);
         });
+        Self::display_settings_panel(ui, &mut self.settings);
         settings_group(ui, "Notifications", |ui| {
             setting_check(
                 ui,
@@ -940,7 +952,6 @@ impl DetailsCard {
                 ));
             }
         });
-        ui.add_space(14.0);
         self.backup_section(ui, frame);
     }
 }
