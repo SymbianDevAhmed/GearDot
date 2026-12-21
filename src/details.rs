@@ -19,6 +19,7 @@ use wireless_battery_monitor::{
         request_diagnostic_scan, unix_now, Accent, EdgeSide, InputCharge, InputStatus,
         LiveSnapshot, Settings, TemporaryMute, Theme,
     },
+    update::{self, UpdateState},
 };
 
 mod about;
@@ -120,6 +121,10 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         rename_device: None,
         link_dialog: None,
         history_dialog: None,
+        update_request: None,
+        update_state: UpdateState::load(),
+        update_feedback: None,
+        forecast_history: None,
     }
 }
 
@@ -136,12 +141,9 @@ fn age_label(seconds: u64) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Page {
     Overview,
-    Earbuds,
     QuickControls,
     Diagnostics,
-    Backup,
     Settings,
-    About,
 }
 
 enum Destination {
@@ -167,7 +169,7 @@ struct DetailsCard {
     history_dialog: Option<(String, Vec<crate::history::Sample>)>,
     original: Settings,
     settings: Settings,
-    messages: [Feedback; Page::About as usize + 1],
+    messages: [Feedback; Page::Settings as usize + 1],
     checks_feedback: Feedback,
     history_feedback: Feedback,
     export_feedback: Feedback,
@@ -192,6 +194,12 @@ struct DetailsCard {
     edge_preview_motion: EdgeMotion,
     edge_preview_started: Option<Instant>,
     edge_preview_device: Option<(usize, Instant)>,
+    /// A running "Check now" request in Settings.
+    update_request: Option<std::sync::mpsc::Receiver<std::io::Result<UpdateState>>>,
+    update_state: UpdateState,
+    update_feedback: Feedback,
+    /// Battery history for card forecasts, reloaded at most once a minute.
+    forecast_history: Option<(u64, crate::history::DeviceHistory)>,
 }
 
 use wireless_battery_monitor::hid_calibration::{self, Calibration, Candidate, InitialCapture};
@@ -712,15 +720,6 @@ impl eframe::App for DetailsCard {
                 ) {
                     self.request_destination(Destination::Page(Page::Overview), ctx, now);
                 }
-                if navigation_item(
-                    ui,
-                    palette,
-                    Page::Earbuds,
-                    "Earbuds",
-                    self.page == Page::Earbuds,
-                ) {
-                    self.request_destination(Destination::Page(Page::Earbuds), ctx, now);
-                }
                 if self.demo {
                     return;
                 }
@@ -733,14 +732,14 @@ impl eframe::App for DetailsCard {
                     }
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    for (page, label) in [
-                        (Page::About, "About"),
-                        (Page::Backup, "Backup"),
-                        (Page::Settings, "Settings"),
-                    ] {
-                        if navigation_item(ui, palette, page, label, self.page == page) {
-                            self.request_destination(Destination::Page(page), ctx, now);
-                        }
+                    if navigation_item(
+                        ui,
+                        palette,
+                        Page::Settings,
+                        "Settings",
+                        self.page == Page::Settings,
+                    ) {
+                        self.request_destination(Destination::Page(Page::Settings), ctx, now);
                     }
                 });
             });
@@ -760,12 +759,9 @@ impl eframe::App for DetailsCard {
                     .id_salt(self.page)
                     .show(ui, |ui| match self.page {
                         Page::Overview => self.overview(ui),
-                        Page::Earbuds => self.earbuds_page(ui),
                         Page::QuickControls => self.quick_controls_page(ui),
                         Page::Diagnostics => self.diagnostics_page(ui),
-                        Page::Backup => self.backup_page(ui),
                         Page::Settings => self.settings_page(ui, frame),
-                        Page::About => self.about_page(ui),
                     });
             });
         self.show_rename_device(ctx);

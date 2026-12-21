@@ -382,6 +382,8 @@ pub struct Settings {
     pub compact_device_cards: bool,
     pub show_last_battery: bool,
     pub show_system_usage: bool,
+    /// Look for a newer GearDot release once a day.
+    pub check_for_updates: bool,
     // Older settings could contain true from the previous on-by-default setting.
     #[serde(rename = "taskbar_system_metrics_enabled")]
     pub taskbar_system_usage: bool,
@@ -438,6 +440,7 @@ impl Default for Settings {
             compact_device_cards: false,
             show_last_battery: false,
             show_system_usage: false,
+            check_for_updates: true,
             taskbar_system_usage: false,
             independent_displays: false,
             display_settings: Default::default(),

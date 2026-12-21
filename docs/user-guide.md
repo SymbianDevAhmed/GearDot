@@ -17,8 +17,8 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 ## Using GearDot
 
 1. Connect a peripheral by USB, receiver or Bluetooth. Click the notification-area icon to open **Devices**. GearDot scans when connections change. Use the refresh button to scan manually.
-2. Use the **pin** button to keep a device at the top. Use the **pencil** menu to rename it, link another connection, copy its device report, or open battery history when available.
-3. Open **Earbuds** for component batteries, Pin, Disconnect and supported noise modes. Right-click the notification-area icon or taskbar strip for Battery details, Settings, Refresh now, Widget and Exit.
+2. Use the **pin** button to keep a device at the top. Use the **pencil** menu to rename it, link another connection, copy its device report, or open battery history when available. With battery history on, a card shows the time left or the time until full, such as "About 6 h left".
+3. Open **Earbud details** under an earbud card for left, right and case levels, Disconnect and supported noise modes. Devices without a battery reading, such as wired keyboards, are grouped at the bottom. Right-click the notification-area icon or taskbar strip for Battery details, Settings, Refresh now, Widget and Exit.
 4. For a missing device or incorrect reading, open **Diagnostics** and copy the report. Include the model, connection type and expected reading when [opening a GitHub issue](https://github.com/SymbianDevAhmed/GearDot/issues).
 
 | Where | Options |
@@ -31,7 +31,8 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 | **Settings → Screen-edge slider** | Display, edge, size, position, accent, charging animation, hover delay and detail animation timing. |
 | **Settings → Notifications** | Low-battery threshold, notification types, sounds and a test notification. |
 | **Diagnostics** | Rescan, copy a report, open logs, inspect device readers and enable local battery history. |
-| **Backup** | Export, open the backup folder, load a backup and confirm the restore. |
+| **Settings → Backup** | Export, open the backup folder, load a backup and confirm the restore. |
+| **Settings → About** | Version, links and updates. GearDot checks GitHub for a newer release once a day and shows one notification per new version. Turn off **Check for updates once a day** to stop the check, or use **Check now**. |
 
 Use **Save settings** to apply changes in Settings. **Restore defaults** loads the defaults for review. GearDot prompts you to save or discard pending changes when leaving Settings.
 

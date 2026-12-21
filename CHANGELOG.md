@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Show the time left or the time until full on device cards when battery history is on.
+- Move earbud details into an expandable panel under each earbud card; earbuds that report one overall level no longer show empty left, case and right tiles.
+- Group devices without a battery reading at the bottom of Devices.
+- Move Backup and About into Settings: the sidebar now has Devices, Controls, Diagnostics and Settings.
+- Give look-alike taskbar icons, such as two pairs of earbuds of one brand, different colours.
+- Check GitHub for a newer release once a day, with one notification per version, a **Check now** button and a switch in Settings → About.
+
 - Skip a MAD R reply with an out-of-range voltage and keep waiting for a valid reply, instead of ending the read with an error.
 - Write the battery history file through a temporary file, so a crash or power loss mid-write cannot truncate it.
 - Give each CSV export its own file name, so two exports in the same second no longer overwrite each other.

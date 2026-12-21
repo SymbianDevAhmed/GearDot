@@ -291,7 +291,7 @@ pub fn readings_for_display(
     settings: &Settings,
     edge: bool,
 ) -> Vec<WidgetReading> {
-    readings
+    let mut shown: Vec<WidgetReading> = readings
         .iter()
         .filter_map(|reading| {
             let placement = settings.placement(&reading.id);
@@ -311,7 +311,26 @@ pub fn readings_for_display(
                 ..reading.clone()
             })
         })
-        .collect()
+        .collect();
+    distinguish_lookalikes(&mut shown);
+    shown
+}
+
+/// Gives devices that would look identical in the strip, such as two pairs of earbuds of the
+/// same brand, different icon colours. A colour picked by the person is never changed.
+fn distinguish_lookalikes(readings: &mut [WidgetReading]) {
+    use wireless_battery_monitor::preferences::Accent;
+    const SPARE: [Accent; 3] = [Accent::Mint, Accent::Blue, Accent::Violet];
+    let mut seen = Vec::new();
+    let mut next = 0;
+    for reading in readings.iter_mut() {
+        let look = (reading.glyph, reading.glyph_colour(false));
+        if reading.glyph_accent.is_none() && seen.contains(&look) {
+            reading.glyph_accent = Some(SPARE[next % SPARE.len()]);
+            next += 1;
+        }
+        seen.push((reading.glyph, reading.glyph_colour(false)));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2325,6 +2344,50 @@ mod tests {
             reveal: 50,
             progress: vec![u16::from(level) * 10],
         }
+    }
+
+    #[test]
+    fn lookalike_devices_get_different_icon_colours() {
+        use crate::icon::DeviceGlyph;
+        use wireless_battery_monitor::preferences::Accent;
+        let earbuds = |name: &str, accent| WidgetReading {
+            name: name.into(),
+            glyph: DeviceGlyph::Earbuds,
+            glyph_accent: accent,
+            ..Default::default()
+        };
+        let mut readings = vec![
+            earbuds("HUAWEI FreeArc", None),
+            earbuds("HUAWEI FreeBuds 6i", None),
+            earbuds("soundcore K20i", None),
+            earbuds("Pinned colour", Some(Accent::Violet)),
+            WidgetReading {
+                name: "Logitech G435".into(),
+                glyph: DeviceGlyph::Headset,
+                ..Default::default()
+            },
+        ];
+        distinguish_lookalikes(&mut readings);
+        let colours: Vec<_> = readings[..3]
+            .iter()
+            .map(|r| r.glyph_colour(false))
+            .collect();
+        assert_ne!(colours[0], colours[1]);
+        assert_ne!(colours[0], colours[2]);
+        assert_ne!(colours[1], colours[2]);
+        assert_eq!(
+            readings[0].glyph_accent, None,
+            "the first keeps its default colour"
+        );
+        assert_eq!(
+            readings[3].glyph_accent,
+            Some(Accent::Violet),
+            "a chosen colour stays"
+        );
+        assert_eq!(
+            readings[4].glyph_accent, None,
+            "a unique device keeps its colour"
+        );
     }
 
     #[test]

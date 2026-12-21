@@ -1,9 +1,10 @@
-//! Backup page and data folder access.
+//! Backup section of the Settings page, and data folder access.
 use super::*;
 
 impl DetailsCard {
-    pub(super) fn backup_page(&mut self, ui: &mut egui::Ui) {
-        page_heading(ui, "Backup");
+    pub(super) fn backup_section(&mut self, ui: &mut egui::Ui) {
+        ui.label(heading("Backup").size(SECTION_TITLE_SIZE));
+        ui.add_space(4.0);
         section_card(ui, "Export settings", |ui| {
             ui.label("Save a copy of your current GearDot settings.");
             ui.horizontal_wrapped(|ui| {
@@ -51,6 +52,10 @@ impl DetailsCard {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Apply backup").clicked() {
                         self.save_settings();
+                        if self.settings == self.original {
+                            self.messages[self.page as usize] =
+                                Some((true, "Backup applied.".into()));
+                        }
                     }
                     if self.settings != self.original && ui.button("Discard").clicked() {
                         self.settings = self.original.clone();

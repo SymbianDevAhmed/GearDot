@@ -298,8 +298,7 @@ impl DetailsCard {
                     }
                     self.original = updated.clone();
                     self.settings = updated;
-                    self.messages[self.page as usize] =
-                        (self.page == Page::Backup).then(|| (true, "Backup applied.".into()));
+                    self.messages[self.page as usize] = None;
                     let _ = Log::Ui.event("settings", "Settings saved");
                 }
                 Err(error) => {
@@ -936,5 +935,9 @@ impl DetailsCard {
                 ));
             }
         });
+        ui.add_space(14.0);
+        self.backup_section(ui);
+        ui.add_space(14.0);
+        self.about_section(ui);
     }
 }
