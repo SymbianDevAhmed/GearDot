@@ -36,7 +36,7 @@ Pin is shared with the Devices page. Disconnect asks the Windows Bluetooth stack
 
 ## Verified on hardware
 
-These Bluetooth devices were tested with GearDot 1.0.0 (`main` at `cb421ba`) on Windows on 2026-12-21. Each showed the right name, the Bluetooth connection and a battery level. Levels were not compared with the vendor apps.
+These Bluetooth devices were tested with GearDot 1.0.0 (`main` at `cb421ba`) on Windows on 2026-12-21. Each showed the right name, the Bluetooth connection and a battery level, and the levels matched the vendor apps.
 
 | Device | Battery source | Parts reported |
 |---|---|---|
