@@ -12,32 +12,38 @@ impl DetailsCard {
                 |time| format!("Last backup: {}", update::time_ago(time, unix_now())),
             );
             ui.label(egui::RichText::new(last).size(BODY_SIZE).color(muted));
-            // Three actions side by side.
-            ui.horizontal(|ui| {
-                if ui
-                    .button("Backup")
-                    .on_hover_text("Saves your saved settings as settings-backup.json")
-                    .clicked()
-                {
+            // Three actions sharing the row in equal widths.
+            match button_row(
+                ui,
+                [
+                    ("Backup", "Save a copy of your saved settings.", true),
+                    (
+                        "Restore…",
+                        "Load a backup from this PC or another one. You review it before saving.",
+                        true,
+                    ),
+                    (
+                        "Open folder",
+                        "Open the folder that holds backups and logs.",
+                        true,
+                    ),
+                ],
+            ) {
+                Some(0) => {
                     self.export_feedback = Some(match self.original.backup() {
                         Ok(()) => (true, "Backup saved.".into()),
                         Err(error) => (false, format!("Backup failed: {error}")),
                     });
                 }
-                if ui
-                    .button("Restore…")
-                    .on_hover_text("Choose a GearDot backup, from this PC or another one")
-                    .clicked()
-                {
-                    self.export_feedback = self.restore_from_file(frame);
-                }
-                if ui.button("Open backup folder").clicked() {
+                Some(1) => self.export_feedback = self.restore_from_file(frame),
+                Some(_) => {
                     if let Err(error) = Self::open_data_folder() {
                         self.export_feedback =
                             Some((false, format!("Cannot open folder: {error}")));
                     }
                 }
-            });
+                None => {}
+            }
             self.show_feedback(ui, &self.export_feedback);
         });
     }

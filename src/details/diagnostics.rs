@@ -22,17 +22,30 @@ impl DetailsCard {
                 self.pending_scan = None;
             }
         }
-        // Actions in one row under the title.
-        ui.horizontal(|ui| {
-            let scanning = self.pending_scan.is_some();
-            if ui
-                .add_enabled(
+        // Actions sharing one row in equal widths.
+        let scanning = self.pending_scan.is_some();
+        let clicked = button_row(
+            ui,
+            [
+                (
+                    if scanning { "Scanning…" } else { "Rescan" },
+                    "Check connected devices again.",
                     !scanning,
-                    egui::Button::new(if scanning { "Scanning…" } else { "Rescan" }),
-                )
-                .on_hover_text("Rescan connected devices")
-                .clicked()
-            {
+                ),
+                (
+                    "Copy report",
+                    "Copy a diagnostic report to paste in a GitHub issue.",
+                    true,
+                ),
+                (
+                    "Open logs",
+                    "Open the folder that holds GearDot logs.",
+                    true,
+                ),
+            ],
+        );
+        match clicked {
+            Some(0) => {
                 let id = new_monitor_session();
                 self.checks_feedback = match request_diagnostic_scan(&id) {
                     Ok(()) => {
@@ -42,50 +55,49 @@ impl DetailsCard {
                     Err(error) => Some((false, format!("Could not start scan: {error}"))),
                 };
             }
-            if ui
-                .button("Copy report")
-                .on_hover_text("Copy the diagnostic report to the clipboard")
-                .clicked()
-            {
+            Some(1) => {
                 ui.ctx()
                     .copy_text(wireless_battery_monitor::diagnostics::report(
                         &snapshot, now,
                     ));
                 self.checks_feedback = Some((true, "Report copied.".into()));
             }
-            if ui
-                .button("Open logs")
-                .on_hover_text("Open the GearDot data and logs folder")
-                .clicked()
-            {
+            Some(_) => {
                 self.checks_feedback = Self::open_data_folder()
                     .err()
                     .map(|error| (false, format!("Cannot open folder: {error}")));
             }
-            if scanning {
-                ui.spinner();
-            }
-        });
+            None => {}
+        }
+        if scanning {
+            // Also keeps the page repainting until the scan result arrives.
+            ui.spinner();
+        }
 
         // One summary line for both scans, and any scan errors under it.
         let palette = self.palette(ui);
         let scan_age =
             |timestamp: u64, expiry: u64| match (timestamp, now.saturating_sub(timestamp)) {
-                (0, _) => "waiting".to_owned(),
+                (0, _) => "not yet".to_owned(),
                 (_, seconds) if seconds > expiry => format!("{seconds} s ago, stale"),
                 (_, seconds) => format!("{seconds} s ago"),
             };
+        let bluetooth = snapshot.connected_bluetooth(now).count();
+        let wired = snapshot.preferred_inputs(now).count();
         ui.label(
             egui::RichText::new(format!(
-                "Bluetooth {} · USB, audio and XInput {} · Last scans {} and {}",
-                snapshot.connected_bluetooth(now).count(),
-                snapshot.preferred_inputs(now).count(),
-                scan_age(snapshot.bluetooth_checked_at, 45),
-                scan_age(snapshot.inputs_checked_at, 60),
+                "Bluetooth {bluetooth} · USB {wired} · Last scan: {}",
+                scan_age(snapshot.inputs_checked_at, 60)
             ))
             .size(CAPTION_SIZE)
             .color(colour(palette.muted)),
-        );
+        )
+        .on_hover_text(format!(
+            "Bluetooth: {bluetooth} devices, last scan: {}.\nUSB, audio and XInput: {wired} \
+             devices, last scan: {}.",
+            scan_age(snapshot.bluetooth_checked_at, 45),
+            scan_age(snapshot.inputs_checked_at, 60)
+        ));
         for (source, error) in [
             ("Bluetooth", &snapshot.bluetooth_error),
             ("USB HID", &snapshot.inputs_hid_error),
@@ -138,7 +150,7 @@ impl DetailsCard {
         });
 
         // A specialist tool: folded away until needed.
-        settings_group(ui, "HID battery calibration (advanced)", |ui| {
+        settings_group(ui, "Advanced: HID calibration", |ui| {
             if let Some((id, rule)) = self.hid_discovery.show(
                 ui,
                 snapshot.connected_inputs(now),

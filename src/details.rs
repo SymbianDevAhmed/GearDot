@@ -325,7 +325,16 @@ impl HidDiscovery {
                 });
             if let Some(device) = choices.iter().find(|d| Some(&d.id) == self.device.as_ref()) {
                 if rules.contains_key(&device.id) {
-                    if ui.button("Remove calibration").clicked() {
+                    if button_row(
+                        ui,
+                        [(
+                            "Remove calibration",
+                            "Delete the saved calibration for this device.",
+                            true,
+                        )],
+                    )
+                    .is_some()
+                    {
                         change = Some((device.id.clone(), None));
                     }
                     return;
@@ -344,12 +353,26 @@ impl HidDiscovery {
                     .first
                     .as_ref()
                     .is_none_or(|(before, _)| before.abs_diff(self.reference) >= 5);
-                let label = if self.first.is_some() {
-                    "Capture second reading"
+                let capture_hint = "Read the device now and match it to the percentage above.";
+                let (capture, start_over) = if self.first.is_some() {
+                    match button_row(
+                        ui,
+                        [
+                            ("Capture second", capture_hint, ready),
+                            ("Start over", "Forget the first reading.", true),
+                        ],
+                    ) {
+                        Some(0) => (true, false),
+                        Some(_) => (false, true),
+                        None => (false, false),
+                    }
                 } else {
-                    "Capture first reading"
+                    (
+                        button_row(ui, [("Capture first", capture_hint, ready)]).is_some(),
+                        false,
+                    )
                 };
-                if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                if capture {
                     if let Some(ids) = device.usb_ids {
                         let (send, receive) = std::sync::mpsc::channel();
                         match std::thread::Builder::new()
@@ -365,7 +388,7 @@ impl HidDiscovery {
                         }
                     }
                 }
-                if self.first.is_some() && ui.button("Start over").clicked() {
+                if start_over {
                     self.feedback = None;
                     self.clear_capture();
                 }
@@ -455,8 +478,15 @@ impl DetailsCard {
             if let Some((false, message)) = &self.messages[self.page as usize] {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Save changes").clicked() {
+            match button_row(
+                ui,
+                [
+                    ("Save", "Save your changes, then leave.", true),
+                    ("Discard", "Leave without saving.", true),
+                    ("Keep editing", "Stay on this page.", true),
+                ],
+            ) {
+                Some(0) => {
                     self.save_settings();
                     if self.settings == self.original {
                         if let Some(destination) = self.pending_destination.take() {
@@ -464,17 +494,16 @@ impl DetailsCard {
                         }
                     }
                 }
-                if ui.button("Discard changes").clicked() {
+                Some(1) => {
                     self.settings = self.original.clone();
                     self.messages[self.page as usize] = None;
                     if let Some(destination) = self.pending_destination.take() {
                         self.apply_destination(destination, ctx, now);
                     }
                 }
-                if ui.button("Keep editing").clicked() {
-                    self.pending_destination = None;
-                }
-            });
+                Some(_) => self.pending_destination = None,
+                None => {}
+            }
         });
         if modal.should_close() {
             self.pending_destination = None;

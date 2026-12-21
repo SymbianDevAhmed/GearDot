@@ -111,17 +111,48 @@ pub(super) fn settings_panel(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui:
         });
 }
 
+/// A label on the left and its control on the right. The returned response covers the
+/// whole row, so `.on_hover_text` explains the setting wherever the pointer is on it.
 pub(super) fn setting_row(
     ui: &mut egui::Ui,
     label: &str,
     control: impl FnOnce(&mut egui::Ui, egui::Id),
-) {
-    ui.horizontal(|ui| {
+) -> egui::Response {
+    let row = ui.horizontal(|ui| {
         let label = ui.label(label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             control(ui, label.id);
         });
+        label
     });
+    row.inner.union(row.response)
+}
+
+/// Buttons sharing one row in equal widths. Each is `(label, hover text, enabled)`;
+/// returns the index of the button that was clicked.
+pub(super) fn button_row<const N: usize>(
+    ui: &mut egui::Ui,
+    buttons: [(&str, &str, bool); N],
+) -> Option<usize> {
+    let mut clicked = None;
+    ui.columns(N, |columns| {
+        for (index, (column, (label, hint, enabled))) in columns.iter_mut().zip(buttons).enumerate()
+        {
+            let width = column.available_width();
+            if column
+                .add_enabled(
+                    enabled,
+                    egui::Button::new(label).min_size(Vec2::new(width, 28.0)),
+                )
+                .on_hover_text(hint)
+                .on_disabled_hover_text(hint)
+                .clicked()
+            {
+                clicked = Some(index);
+            }
+        }
+    });
+    clicked
 }
 
 pub(super) struct CheckControl<'a> {
@@ -256,21 +287,27 @@ pub(super) fn setting_combo(
     label: &str,
     selected: impl Into<egui::WidgetText>,
     options: impl FnOnce(&mut egui::Ui),
-) {
+) -> egui::Response {
+    // Scoped to the group, so short labels such as "Display" can repeat across groups.
+    let id = ui.make_persistent_id(label);
     setting_row(ui, label, |ui, text| {
-        egui::ComboBox::from_id_salt(label)
+        egui::ComboBox::from_id_salt(id)
             .width(110.0)
             .selected_text(selected)
             .show_ui(ui, options)
             .response
             .labelled_by(text);
-    });
+    })
 }
 
-pub(super) fn setting_slider(ui: &mut egui::Ui, label: &str, slider: egui::Slider<'_>) {
+pub(super) fn setting_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    slider: egui::Slider<'_>,
+) -> egui::Response {
     setting_row(ui, label, |ui, text| {
         ui.add(slider).labelled_by(text);
-    });
+    })
 }
 
 pub(super) fn setting_side(ui: &mut egui::Ui, side: &mut EdgeSide) {
@@ -900,16 +937,20 @@ pub(super) fn draw_device_card(
                                         ui,
                                         egui::Button::new("").min_size(Vec2::splat(24.0)),
                                         |ui| {
-                                            if ui.button("Rename device").clicked() {
+                                            if ui.button("Rename").clicked() {
                                                 action = Some(CardAction::Rename);
                                                 ui.close_menu();
                                             }
-                                            if ui.button("Copy device report").clicked() {
+                                            if ui
+                                                .button("Copy report")
+                                                .on_hover_text("Copy this device's diagnostic report.")
+                                                .clicked()
+                                            {
                                                 action = Some(CardAction::CopyReport);
                                                 ui.close_menu();
                                             }
                                             if ui
-                                                .button("Report this device on GitHub…")
+                                                .button("Report on GitHub…")
                                                 .on_hover_text(
                                                     "Opens a filled-in device report in your browser",
                                                 )

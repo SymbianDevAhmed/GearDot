@@ -774,20 +774,24 @@ impl DetailsCard {
         let mut cancel = false;
         let modal = egui::Modal::new(egui::Id::new("rename-device")).show(ctx, |ui| {
             ui.heading("Rename device");
-            ui.label("Display name in GearDot");
+            ui.label("Name");
             ui.add(egui::TextEdit::singleline(name).char_limit(30));
             if let Some((false, message)) = &self.messages[self.page as usize] {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Save name").clicked() {
-                    requested_name = Some(name.clone());
-                }
-                if ui.button("Use original name").clicked() {
-                    requested_name = Some(String::new());
-                }
-                cancel = ui.button("Cancel").clicked();
-            });
+            match button_row(
+                ui,
+                [
+                    ("Save", "Use this name in GearDot.", true),
+                    ("Original", "Go back to the detected name.", true),
+                    ("Cancel", "Keep the current name.", true),
+                ],
+            ) {
+                Some(0) => requested_name = Some(name.clone()),
+                Some(1) => requested_name = Some(String::new()),
+                Some(_) => cancel = true,
+                None => {}
+            }
         });
         if let Some(name) = requested_name {
             let mut updated = self.original.clone();
