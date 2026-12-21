@@ -168,8 +168,6 @@ impl DetailsCard {
                     ui,
                     &mut self.settings.check_for_updates,
                     "Check automatically",
-                )
-                .on_hover_text(
                     "Once a day. GearDot only asks GitHub for the latest version number.",
                 )
                 .changed()

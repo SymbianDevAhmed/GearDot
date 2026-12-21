@@ -25,6 +25,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 |---|---|
 | **Settings → Appearance** | Theme, transparency, Devices background, compact cards, reduced motion, last-known battery and optional system readings in Devices. |
 | **Settings → General** | Refresh interval from 15 to 300 seconds, battery history (up to seven days, needed for the time left on cards), and Start with Windows in installed packages. |
+| **Settings, in general** | Point at the ⓘ beside a setting to see what it does. |
 | **Settings → Display settings** | Separate taskbar and slider settings for each display. |
 | **Right-click menu → Mute alerts** | Pause alerts for 1 hour or until GearDot exits, and resume them. Right-click the GearDot icon next to the clock (it may be under the ^ arrow), the taskbar indicator or the screen-edge slider. |
 | **Settings → Device profiles** | Rename, pin, hide, or choose widget visibility. Configure per-device alerts and custom polling for compatible built-in readers. |
@@ -33,7 +34,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 | **Settings → Notifications** | Low-battery threshold, notification types, sounds and a test notification. |
 | **Diagnostics** | Rescan, copy a report and open logs. One list shows every detected device with its connection, level and where the level comes from (the device, an estimate, Windows, XInput or HID). HID battery calibration is folded under it: capture reference percentages at least five points apart, and GearDot saves the mapping if both point to one matching HID field. |
 | **Settings → Settings backup** | **Backup** saves your settings and shows when the last backup was made. **Restore…** opens any GearDot backup, from this PC or another one, as unsaved changes to review before **Save settings**. Backups hold settings, not battery history. |
-| **About → Updates** | GearDot checks GitHub for a newer release once a day and shows one notification per new version. Turn off **Check for updates once a day** to stop the check, or use **Check now**. |
+| **About → Updates** | GearDot checks GitHub for a newer release once a day and shows one notification per new version. Turn off **Check automatically** to stop the check, or use **Check now**. |
 
 Use **Save settings** to apply changes in Settings. **Restore defaults** loads the defaults for review. GearDot prompts you to save or discard pending changes when leaving Settings.
 

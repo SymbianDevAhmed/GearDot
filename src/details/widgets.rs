@@ -111,15 +111,41 @@ pub(super) fn settings_panel(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui:
         });
 }
 
-/// A label on the left and its control on the right. The returned response covers the
-/// whole row, so `.on_hover_text` explains the setting wherever the pointer is on it.
+const INFO_SIZE: f32 = 14.0;
+
+/// A small ⓘ beside a short label; pointing at it explains the setting.
+pub(super) fn info_icon(ui: &mut egui::Ui, rect: Rect, id: egui::Id, hint: &str) {
+    let response = ui.interact(rect, id, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, hint));
+    let colour = if response.hovered() {
+        ui.visuals().hyperlink_color
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let centre = rect.center();
+    let painter = ui.painter();
+    painter.circle_stroke(centre, 6.0, Stroke::new(1.2_f32, colour));
+    painter.circle_filled(centre + Vec2::new(0.0, -2.6), 0.95, colour);
+    painter.line_segment(
+        [centre + Vec2::new(0.0, -0.6), centre + Vec2::new(0.0, 3.2)],
+        Stroke::new(1.3_f32, colour),
+    );
+    response.on_hover_text(hint);
+}
+
+/// A label, an optional ⓘ with `hint`, and the control on the right.
 pub(super) fn setting_row(
     ui: &mut egui::Ui,
     label: &str,
+    hint: &str,
     control: impl FnOnce(&mut egui::Ui, egui::Id),
 ) -> egui::Response {
     let row = ui.horizontal(|ui| {
         let label = ui.label(label);
+        if !hint.is_empty() {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(INFO_SIZE), egui::Sense::hover());
+            info_icon(ui, rect, label.id.with("info"), hint);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             control(ui, label.id);
         });
@@ -159,6 +185,8 @@ pub(super) struct CheckControl<'a> {
     pub(super) value: &'a mut bool,
     pub(super) label: &'a str,
     pub(super) trailing: bool,
+    /// Shown from a ⓘ after the label when not empty.
+    pub(super) hint: &'a str,
 }
 
 impl<'a> CheckControl<'a> {
@@ -167,23 +195,34 @@ impl<'a> CheckControl<'a> {
             value,
             label,
             trailing: false,
+            hint: "",
         }
+    }
+
+    pub(super) fn hint(mut self, hint: &'a str) -> Self {
+        self.hint = hint;
+        self
     }
 }
 
 impl egui::Widget for CheckControl<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let extra = 24.0;
+        let info = if self.hint.is_empty() {
+            0.0
+        } else {
+            INFO_SIZE + 6.0
+        };
         let text = egui::WidgetText::from(self.label).into_galley(
             ui,
             Some(egui::TextWrapMode::Wrap),
-            (ui.available_width() - extra).max(0.0),
+            (ui.available_width() - extra - info).max(0.0),
             egui::TextStyle::Body,
         );
         let width = if self.trailing {
             ui.available_width()
         } else {
-            text.size().x + extra
+            text.size().x + extra + info
         };
         let height = (text.size().y + 2.0).max(ui.spacing().interact_size.y);
         let (rect, mut response) =
@@ -264,33 +303,55 @@ impl egui::Widget for CheckControl<'_> {
             rect.left() + extra
         };
         let y = rect.center().y - text.size().y * 0.5;
+        let text_width = text.size().x;
         ui.painter()
             .galley(Pos2::new(x, y), text, style.text_color());
+        if !self.hint.is_empty() {
+            // Registered after the checkbox, so it gets the pointer for its tooltip;
+            // it only senses hover, so a click still toggles the checkbox.
+            let icon = Rect::from_center_size(
+                Pos2::new(x + text_width + 5.0 + INFO_SIZE * 0.5, rect.center().y),
+                Vec2::splat(INFO_SIZE),
+            );
+            info_icon(ui, icon, response.id.with("info"), self.hint);
+        }
         response
     }
 }
 
-pub(super) fn check(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
-    ui.add(CheckControl::new(value, label))
+pub(super) fn check(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    hint: &str,
+) -> egui::Response {
+    ui.add(CheckControl::new(value, label).hint(hint))
 }
 
-pub(super) fn setting_check(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+pub(super) fn setting_check(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    hint: &str,
+) -> egui::Response {
     ui.add(CheckControl {
         value,
         label,
         trailing: true,
+        hint,
     })
 }
 
 pub(super) fn setting_combo(
     ui: &mut egui::Ui,
     label: &str,
+    hint: &str,
     selected: impl Into<egui::WidgetText>,
     options: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     // Scoped to the group, so short labels such as "Display" can repeat across groups.
     let id = ui.make_persistent_id(label);
-    setting_row(ui, label, |ui, text| {
+    setting_row(ui, label, hint, |ui, text| {
         egui::ComboBox::from_id_salt(id)
             .width(110.0)
             .selected_text(selected)
@@ -303,18 +364,24 @@ pub(super) fn setting_combo(
 pub(super) fn setting_slider(
     ui: &mut egui::Ui,
     label: &str,
+    hint: &str,
     slider: egui::Slider<'_>,
 ) -> egui::Response {
-    setting_row(ui, label, |ui, text| {
+    setting_row(ui, label, hint, |ui, text| {
         ui.add(slider).labelled_by(text);
     })
 }
 
 pub(super) fn setting_side(ui: &mut egui::Ui, side: &mut EdgeSide) {
-    setting_row(ui, "Screen edge", |ui, _| {
-        ui.selectable_value(side, EdgeSide::Right, "Right");
-        ui.selectable_value(side, EdgeSide::Left, "Left");
-    });
+    setting_row(
+        ui,
+        "Screen edge",
+        "Which side of the screen the slider opens from.",
+        |ui, _| {
+            ui.selectable_value(side, EdgeSide::Right, "Right");
+            ui.selectable_value(side, EdgeSide::Left, "Left");
+        },
+    );
 }
 
 pub(super) fn settings_group(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
@@ -336,14 +403,14 @@ pub(super) fn action_button(ui: &mut egui::Ui, text: &str, primary: bool) -> egu
     .inner
 }
 
-pub(super) fn monitor_picker(ui: &mut egui::Ui, label: &str, slot: &mut u8) {
+pub(super) fn monitor_picker(ui: &mut egui::Ui, label: &str, hint: &str, slot: &mut u8) {
     let secondary = taskbar::secondary_count();
     let monitor_name = |index| match index {
         0 => "Primary display".to_owned(),
         index if index <= secondary => format!("Secondary display {index}"),
         index => format!("Secondary display {index} (unavailable)"),
     };
-    setting_combo(ui, label, monitor_name(*slot), |ui| {
+    setting_combo(ui, label, hint, monitor_name(*slot), |ui| {
         for index in 0..=secondary {
             ui.selectable_value(slot, index, monitor_name(index));
         }
@@ -1117,7 +1184,7 @@ mod tests {
                 fonts_ready = true;
                 return;
             }
-            setting_check(ui, &mut value, "Check for updates once a day");
+            setting_check(ui, &mut value, "Check for updates once a day", "");
         });
         harness.run();
         harness.get_by_label("Check for updates once a day");
