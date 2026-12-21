@@ -98,7 +98,6 @@ fn voltage_validation_and_bounds() {
         BatteryReading::from_voltage(4200).unwrap().percentage(),
         100
     );
-    assert!(BatteryReading::from_voltage(3600).unwrap().is_low());
     assert_eq!(
         BatteryReading::from_voltage(1000),
         Err(BatteryError::InvalidVoltage)

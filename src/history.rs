@@ -122,7 +122,13 @@ impl BatteryHistory {
                 )
             })
             .collect();
-        fs::write(path, csv)
+        // Write then rename, so a crash or power loss mid-write cannot truncate the history.
+        let temporary = path.with_extension(format!("csv.{}.tmp", std::process::id()));
+        let result = fs::write(&temporary, csv).and_then(|()| fs::rename(&temporary, &path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
     }
 
     pub fn export_csv(&self) -> io::Result<PathBuf> {
@@ -133,7 +139,6 @@ impl BatteryHistory {
         } else {
             "mad-r"
         };
-        let target = dir.join(format!("{model}-history-{}.csv", Self::now()));
         let mut csv = String::from("unix_timestamp,percentage,millivolts,charging\n");
         use std::fmt::Write;
         for sample in &self.samples {
@@ -150,8 +155,11 @@ impl BatteryHistory {
                 }
             );
         }
-        fs::write(&target, csv)?;
-        Ok(target)
+        write_new_export(
+            &dir,
+            &format!("{model}-history-{}", Self::now()),
+            csv.as_bytes(),
+        )
     }
 
     pub fn samples(&self) -> &[Sample] {
@@ -184,6 +192,35 @@ impl BatteryHistory {
     pub fn hours_remaining(&self, now: u64) -> Option<f64> {
         estimate_hours(&self.samples, now)
     }
+}
+
+/// Writes `<stem>.csv`, or `<stem>-2.csv`, `<stem>-3.csv`… so an export never replaces another.
+fn write_new_export(dir: &std::path::Path, stem: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    use std::io::Write;
+    for attempt in 1..=100u32 {
+        let name = if attempt == 1 {
+            format!("{stem}.csv")
+        } else {
+            format!("{stem}-{attempt}.csv")
+        };
+        let target = dir.join(name);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut file) => {
+                file.write_all(bytes)?;
+                return Ok(target);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "too many exports with the same name",
+    ))
 }
 
 pub fn estimate_hours(samples: &[Sample], now: u64) -> Option<f64> {
@@ -435,6 +472,20 @@ mod tests {
         assert_eq!(minutes_until_full(&samples, 641), None);
         samples[1].charging = Some(false);
         assert_eq!(minutes_until_full(&samples, 460), None);
+    }
+
+    #[test]
+    fn exports_in_the_same_second_get_distinct_files() {
+        let dir = std::env::temp_dir().join(format!("geardot-export-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let first = write_new_export(&dir, "g435-history-1", b"a").unwrap();
+        let second = write_new_export(&dir, "g435-history-1", b"b").unwrap();
+        assert_ne!(first, second);
+        assert!(second.ends_with("g435-history-1-2.csv"));
+        assert_eq!(fs::read(&first).unwrap(), b"a");
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

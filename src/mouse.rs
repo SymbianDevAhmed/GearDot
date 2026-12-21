@@ -24,7 +24,9 @@ impl MadRProtocol {
         if report[6] > 100 || report[7] > 1 {
             return Ok(None);
         }
-        BatteryReading::from_reported(mv, report[6], report[7] == 1).map(Some)
+        // Treat an out-of-range voltage like any other malformed frame, so one bad frame
+        // does not abort the read loop before a valid reply arrives.
+        Ok(BatteryReading::from_reported(mv, report[6], report[7] == 1).ok())
     }
 }
 
