@@ -8,6 +8,12 @@
 - Add edge-case tests for the voltage curve, G435 and MAD R reports, HID calibration and battery forecasts.
 - Remove the obsolete v0.1.0 publish workflow and the unused `BatteryReading::is_low`.
 - Rename the contributor guide to `docs/adding-devices.md` and link it to the device compatibility list.
+- Add a device registry: model codes, verification status and evidence in `assets/devices/catalog.json`, and a generated [device registry](docs/device-registry.md) page.
+- Show the registry name instead of a generic Windows name such as "USB Receiver".
+- Check that every USB ID in the device documentation has a reader or registry entry.
+- Add a device report issue template.
+- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+- Run CI on pull requests and audit dependencies with `cargo audit`.
 
 ## 1.0.0 — first stable release
 
