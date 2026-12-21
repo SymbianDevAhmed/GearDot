@@ -433,26 +433,52 @@ impl DetailsCard {
             ui.add_space(6.0);
         }
         if !without_battery.is_empty() {
-            // Wired-only devices and devices without a reading stay out of the way.
-            egui::CollapsingHeader::new(format!(
-                "Without battery reading ({})",
-                without_battery.len()
-            ))
-            .id_salt("without-battery")
-            .show(ui, |ui| {
-                for card in without_battery {
-                    self.device_card_row(
-                        ui,
-                        card,
-                        palette,
-                        &snapshot,
-                        now,
-                        many_cards,
-                        &mut reordered,
+            // Wired-only devices and devices without a reading sit in a quiet, folded list.
+            ui.add_space(4.0);
+            let id = ui.make_persistent_id("without-battery");
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                .show_header(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "No battery reading · {}",
+                            without_battery.len()
+                        ))
+                        .size(CAPTION_SIZE)
+                        .family(heading_family())
+                        .color(colour(palette.muted)),
                     );
-                    ui.add_space(6.0);
-                }
-            });
+                    let (line, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().line_segment(
+                        [line.left_center(), line.right_center()],
+                        Stroke::new(1.0_f32, colour(palette.border)),
+                    );
+                })
+                .body_unindented(|ui| {
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Wired devices and devices that do not report a battery.",
+                        )
+                        .size(CAPTION_SIZE)
+                        .color(colour(palette.muted)),
+                    );
+                    ui.add_space(4.0);
+                    for card in without_battery {
+                        self.device_card_row(
+                            ui,
+                            card,
+                            palette,
+                            &snapshot,
+                            now,
+                            many_cards,
+                            &mut reordered,
+                        );
+                        ui.add_space(4.0);
+                    }
+                });
         }
         if let Some((source, target)) = reordered {
             let mut ids: Vec<_> = cards
@@ -519,7 +545,11 @@ impl DetailsCard {
                     linked: self.original.is_linked(id),
                     history_enabled: self.original.battery_history,
                     placement,
-                    compact: self.original.compact_device_cards,
+                    // Cards without a battery have no level to show, so they stay compact.
+                    compact: self.original.compact_device_cards
+                        || (card.level.is_none()
+                            && card.coarse.is_none()
+                            && card.earbuds.is_none()),
                     reorder: !self.demo && many_cards,
                     forecast,
                 },

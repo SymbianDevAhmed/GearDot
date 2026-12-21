@@ -32,7 +32,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 | **Settings → Notifications** | Low-battery threshold, notification types, sounds and a test notification. |
 | **Diagnostics** | Rescan, copy a report, open logs, inspect device readers and enable local battery history. |
 | **Backup** | Export, open the backup folder, load a backup and confirm the restore. |
-| **Updates** | GearDot checks GitHub for a newer release once a day and shows one notification per new version. Turn off **Check for updates once a day** to stop the check, or use **Check now**. |
+| **About → Updates** | GearDot checks GitHub for a newer release once a day and shows one notification per new version. Turn off **Check for updates once a day** to stop the check, or use **Check now**. |
 
 Use **Save settings** to apply changes in Settings. **Restore defaults** loads the defaults for review. GearDot prompts you to save or discard pending changes when leaving Settings.
 

@@ -30,7 +30,6 @@ mod earbuds;
 mod overview;
 mod quick_controls;
 mod settings;
-mod updates;
 mod widgets;
 
 use chrome::*;
@@ -147,7 +146,6 @@ enum Page {
     Diagnostics,
     Settings,
     Backup,
-    Updates,
     About,
 }
 
@@ -737,7 +735,6 @@ impl eframe::App for DetailsCard {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     for (page, label) in [
                         (Page::About, "About"),
-                        (Page::Updates, "Updates"),
                         (Page::Backup, "Backup"),
                         (Page::Settings, "Settings"),
                     ] {
@@ -781,7 +778,6 @@ impl eframe::App for DetailsCard {
                         Page::Diagnostics => self.diagnostics_page(ui),
                         Page::Settings => self.settings_page(ui, frame),
                         Page::Backup => self.backup_page(ui),
-                        Page::Updates => self.updates_page(ui),
                         Page::About => self.about_page(ui),
                     });
             });

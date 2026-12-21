@@ -217,19 +217,6 @@ pub(super) fn navigation_item(
                 painter.circle_filled(p(x, y), 2.1, ink);
             }
         }
-        Page::Updates => {
-            // A circular arrow: refresh, check for a newer version.
-            let points: Vec<Pos2> = (0..=20)
-                .map(|step| {
-                    let angle = -2.2 + 4.6 * step as f32 / 20.0;
-                    center + Vec2::new(angle.cos(), angle.sin()) * 6.5
-                })
-                .collect();
-            let tip = *points.last().unwrap_or(&center);
-            painter.add(egui::Shape::line(points, stroke));
-            painter.line_segment([tip, tip + Vec2::new(-3.6, 0.4)], stroke);
-            painter.line_segment([tip, tip + Vec2::new(0.6, -3.6)], stroke);
-        }
         Page::About => {
             painter.circle_stroke(center, 7.0, stroke);
             painter.circle_filled(p(0.0, -3.0), 0.9, ink);

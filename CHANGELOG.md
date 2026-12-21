@@ -4,11 +4,11 @@
 
 - Show the time left or the time until full on device cards when battery history is on.
 - Earbuds that report one overall level no longer show empty left, case and right tiles.
-- Group devices without a battery reading at the bottom of Devices.
-- Reorganise the sidebar: everyday pages at the top, and Settings, Backup, Updates and About below a divider.
+- Fold devices without a battery reading, such as wired keyboards, into a compact list at the bottom of Devices.
+- Reorganise the sidebar: everyday pages at the top, and Settings, Backup and About below a divider.
 - Show one taskbar icon per device type with the lowest level; hovering lists every device. Turn it off in Settings → Taskbar indicator.
 - Give look-alike icons, such as two pairs of earbuds of one brand, different colours when they are shown separately.
-- Check GitHub for a newer release once a day, with one notification per version, a **Check now** button and a switch on the new Updates page.
+- Check GitHub for a newer release once a day, with one notification per version, a **Check now** button and a switch under About → Updates.
 
 - Skip a MAD R reply with an out-of-range voltage and keep waiting for a valid reply, instead of ending the read with an error.
 - Write the battery history file through a temporary file, so a crash or power loss mid-write cannot truncate it.
