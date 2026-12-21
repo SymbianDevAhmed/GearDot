@@ -3,8 +3,8 @@ use crate::{
     icon::BatteryIcon,
     runtime::{DetailsPage, Notifier},
     taskbar::{
-        readings_for_display, widget_readings, TaskbarWidget, WidgetEvent, WidgetPreference,
-        WidgetReading,
+        readings_for_display, widget_readings, MuteChoice, TaskbarWidget, WidgetEvent,
+        WidgetPreference, WidgetReading,
     },
 };
 use std::{
@@ -124,6 +124,7 @@ struct MuteMenu {
 
 impl MuteMenu {
     fn new(active: bool) -> Self {
+        crate::taskbar::ALERTS_PAUSED.store(active, std::sync::atomic::Ordering::Relaxed);
         Self {
             hour: MenuItem::new("For 1 hour", true, None),
             session: MenuItem::new("Until GearDot exits", true, None),
@@ -367,14 +368,21 @@ impl TrayApp {
         } else if let Some(preference) = self.widget_menu.selection(event.id()) {
             self.change_widget_preference(preference);
         } else if event.id() == self.mute_menu.hour.id() {
-            self.set_temporary_mute(TemporaryMute::Until(unix_now() + 3600));
+            self.mute_from_menu(MuteChoice::Hour);
         } else if event.id() == self.mute_menu.session.id() {
-            self.set_temporary_mute(TemporaryMute::Session(
-                self.snapshot.monitor_session.clone(),
-            ));
+            self.mute_from_menu(MuteChoice::Session);
         } else if event.id() == self.mute_menu.resume.id() {
-            self.set_temporary_mute(TemporaryMute::Off);
+            self.mute_from_menu(MuteChoice::Resume);
         }
+    }
+
+    /// The tray icon and the taskbar and slider widgets offer the same mute choices.
+    fn mute_from_menu(&mut self, choice: MuteChoice) {
+        self.set_temporary_mute(match choice {
+            MuteChoice::Hour => TemporaryMute::Until(unix_now() + 3600),
+            MuteChoice::Session => TemporaryMute::Session(self.snapshot.monitor_session.clone()),
+            MuteChoice::Resume => TemporaryMute::Off,
+        });
     }
 
     /// Applies a temporary mute chosen from the tray menu at once.
@@ -385,6 +393,7 @@ impl TrayApp {
         }
         let active = mute.active(unix_now(), &self.snapshot.monitor_session);
         self.mute_menu.resume.set_enabled(active);
+        crate::taskbar::ALERTS_PAUSED.store(active, std::sync::atomic::Ordering::Relaxed);
         self.alerts_muted = self.settings.battery_alerts_muted || active;
         if active {
             if let Some(notifier) = self.notifier.as_mut() {
@@ -593,6 +602,7 @@ impl TrayApp {
         let paused = TemporaryMute::load().active(wall, &self.snapshot.monitor_session);
         // An hour-long mute ends on its own; keep "Resume alerts" in step.
         self.mute_menu.resume.set_enabled(paused);
+        crate::taskbar::ALERTS_PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
         let muted = updated.battery_alerts_muted || paused;
         if muted && !self.alerts_muted {
             if let Some(notifier) = self.notifier.as_mut() {
@@ -1346,6 +1356,7 @@ impl ApplicationHandler<Event> for TrayApp {
                 }
             }
             Event::DisplayWidget(_, _) => {}
+            Event::Widget(WidgetEvent::Mute(choice)) => self.mute_from_menu(choice),
             Event::Widget(WidgetEvent::Exit) => self.exit(event_loop),
             Event::Widget(WidgetEvent::Suspend) => self.suspend_devices(),
             Event::Widget(WidgetEvent::Resume) => {

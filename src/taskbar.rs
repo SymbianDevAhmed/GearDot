@@ -13,8 +13,20 @@ use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
     rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+
+/// Whether alerts are paused from a tray or widget menu; enables "Resume alerts".
+pub static ALERTS_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// A temporary mute chosen from a right-click menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MuteChoice {
+    Hour,
+    Session,
+    Resume,
+}
 use windows_sys::Win32::{
     Foundation::{
         GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -50,6 +62,7 @@ pub enum WidgetEvent {
     DevicesChanged,
     TaskbarFallback,
     Preference(WidgetPreference),
+    Mute(MuteChoice),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -999,6 +1012,22 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
             }
         }
     }
+    // Same choices as the notification-area menu.
+    let mute = CreatePopupMenu();
+    if !mute.is_null() {
+        AppendMenuW(mute, MF_STRING, 20, wide("For 1 hour").as_ptr());
+        AppendMenuW(mute, MF_STRING, 21, wide("Until GearDot exits").as_ptr());
+        AppendMenuW(mute, MF_SEPARATOR, 0, null());
+        let resume = if ALERTS_PAUSED.load(Ordering::Relaxed) {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        AppendMenuW(mute, resume, 22, wide("Resume alerts").as_ptr());
+        if AppendMenuW(menu, MF_POPUP, mute as usize, wide("Mute alerts").as_ptr()) == 0 {
+            DestroyMenu(mute);
+        }
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, 3, wide("Exit").as_ptr());
     let mut cursor: POINT = zeroed();
@@ -1025,6 +1054,9 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
         ))),
         14 => Some(WidgetEvent::Preference(WidgetPreference::ConnectionIcons)),
         15 => Some(WidgetEvent::Preference(WidgetPreference::Background)),
+        20 => Some(WidgetEvent::Mute(MuteChoice::Hour)),
+        21 => Some(WidgetEvent::Mute(MuteChoice::Session)),
+        22 => Some(WidgetEvent::Mute(MuteChoice::Resume)),
         _ => None,
     }
 }

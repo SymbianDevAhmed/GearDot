@@ -26,7 +26,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 | **Settings → Appearance** | Theme, transparency, Devices background, compact cards, reduced motion, last-known battery and optional system readings in Devices. |
 | **Settings → General** | Refresh interval from 15 to 300 seconds, battery history (up to seven days, needed for the time left on cards), and Start with Windows in installed packages. |
 | **Settings → Display settings** | Separate taskbar and slider settings for each display. |
-| **Notification-area icon → Mute alerts** | Pause alerts for 1 hour or until GearDot exits, and resume them. |
+| **Right-click menu → Mute alerts** | Pause alerts for 1 hour or until GearDot exits, and resume them. Right-click the GearDot icon next to the clock (it may be under the ^ arrow), the taskbar indicator or the screen-edge slider. |
 | **Settings → Device profiles** | Rename, pin, hide, or choose widget visibility. Configure per-device alerts and custom polling for compatible built-in readers. |
 | **Settings → Taskbar indicator** | Layout, size, placement, background, connection icons, one icon per device type (the lowest level shows; hover to see each device), system readings, charging animation and tray battery selection. |
 | **Settings → Screen-edge slider** | Display, edge, size, position, accent, charging animation, hover delay and detail animation timing. |
