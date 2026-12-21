@@ -150,12 +150,20 @@ enum Destination {
 }
 
 type Feedback = Option<(bool, String)>;
+/// The device being linked and its candidate connections: (key, name, connection).
+type LinkDialog = Option<(String, Vec<(String, String, Connection)>)>;
+/// A running earbud action: device, requested mode and the worker's reply.
+type EarbudRequest = Option<(
+    String,
+    EarbudAction,
+    std::sync::mpsc::Receiver<std::io::Result<Option<EarbudAction>>>,
+)>;
 
 struct DetailsCard {
     page: Page,
     pending_destination: Option<Destination>,
     rename_device: Option<(ProfileKey, String)>,
-    link_dialog: Option<(String, Vec<(String, String, Connection)>)>,
+    link_dialog: LinkDialog,
     history_dialog: Option<(String, Vec<crate::history::Sample>)>,
     original: Settings,
     settings: Settings,
@@ -164,11 +172,7 @@ struct DetailsCard {
     history_feedback: Feedback,
     export_feedback: Feedback,
     pending_scan: Option<(String, Instant)>,
-    earbud_request: Option<(
-        String,
-        EarbudAction,
-        std::sync::mpsc::Receiver<std::io::Result<Option<EarbudAction>>>,
-    )>,
+    earbud_request: EarbudRequest,
     earbud_modes: std::collections::BTreeMap<String, EarbudAction>,
     hid_discovery: HidDiscovery,
     next_widget_sync: Instant,
