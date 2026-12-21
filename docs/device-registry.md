@@ -2,11 +2,11 @@
 
 This page is generated from `assets/devices/catalog.json`. Do not edit it by hand: run `GEARDOT_UPDATE_DOCS=1 cargo test` after changing the catalogue.
 
-The registry holds 215 USB endpoints for 144 models. 0 models are verified on hardware, 24 are reported working and 120 are unverified.
+The registry holds 215 USB endpoints for 144 models. 1 models are verified on hardware, 1 more are partly verified, 24 are reported working and 118 are unverified.
 
 - **Model code** is shared by every receiver and cable of one model.
 - **Battery** names GearDot's built-in reader. *Shared readers* means the bundled BatteryHub, W.D.B.M or HeadsetControl readers, or Windows, supply the level; see [Device compatibility](device-support.md).
-- **Status**: *Verified* was tested with GearDot on the device, *Reported* has an upstream or user report, and *Unverified* is listed from published IDs only.
+- **Status**: *Verified* was tested with GearDot on the device, *Reported* has an upstream or user report, and *Unverified* is listed from published IDs only. *Partly verified* means some of the model's USB IDs were tested.
 
 Bluetooth devices are identified by radio identity and are not listed here.
 
@@ -74,7 +74,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | VGN Dragonfly F2 Ultra+ | `vgn-dragonfly-f2-ultra` | `3554:FB49` | — | Shared readers | Unverified |
 | VGN Dragonfly mouse | `vgn-dragonfly-mouse` | `3554:F505` | `3554:F506` | Shared readers | Unverified |
 | VXE Dragonfly R1 | `vxe-dragonfly-r1` | `3554:F58A` | `3554:F58C` | Shared readers | Unverified |
-| VXE MAD R | `vxe-mad-r` | `373B:1040`, `373B:104D` | `373B:103F` | GearDot MAD R | Unverified |
+| VXE MAD R | `vxe-mad-r` | `373B:1040`, `373B:104D` | `373B:103F` | GearDot MAD R | Partly verified (2 of 3) |
 | VXE R1 SE+ | `vxe-r1-se` | `3554:F58E`, `373B:1085` | `3554:F58F` | Shared readers | Unverified |
 | WLMOUSE Beast X | `wlmouse-beast-x` | `36A7:A887` | — | Shared readers | Unverified |
 | WLMOUSE Beast X Max | `wlmouse-beast-x-max` | `36A7:A880` | — | Shared readers | Unverified |
@@ -141,7 +141,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | Logitech Astro A50 X | `logitech-astro-a50-x` | `046D:0B0B` | — | Shared readers | Reported |
 | Logitech G321 LIGHTSPEED | `logitech-g321-lightspeed` | `046D:0B39` | — | Shared readers | Unverified |
 | Logitech G325 LIGHTSPEED | `logitech-g325-lightspeed` | `046D:0B21` | — | Shared readers | Unverified |
-| Logitech G435 | `logitech-g435` | `046D:0ADF` | — | GearDot G435 | Unverified |
+| Logitech G435 | `logitech-g435` | `046D:0ADF` | — | GearDot G435 | Verified |
 | Logitech G522 LIGHTSPEED | `logitech-g522-lightspeed` | `046D:0B18` | — | Shared readers | Unverified |
 | Logitech G533 | `logitech-g533` | `046D:0A66` | — | Shared readers | Unverified |
 | Logitech G735 | `logitech-g735` | `046D:0AD8` | — | Shared readers | Unverified |
