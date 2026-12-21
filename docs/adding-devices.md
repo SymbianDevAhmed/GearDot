@@ -1,10 +1,6 @@
-# 🎮 Device support and architecture
+# Adding device support
 
-| Device | USB ID | Battery source |
-|---|---|---|
-| Logitech G435 LIGHTSPEED | 046D:0ADF | Voltage-derived estimate |
-| VXE MAD R receiver | 373B:1040 | Reported percentage and charging flag |
-| VXE MAD R cable | 373B:103F | Reported percentage and charging flag |
+This guide is for contributors. For the list of supported devices, see [Device compatibility](device-support.md).
 
 ## Adapter contract
 
