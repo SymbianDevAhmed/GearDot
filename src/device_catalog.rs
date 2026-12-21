@@ -12,18 +12,66 @@ pub(crate) enum Reader {
     DualSenseUsb,
 }
 
+/// How far a catalogue entry has been confirmed on real hardware.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Status {
+    /// Tested with GearDot on the physical device; `evidence` says how.
+    Verified,
+    /// Reported working by an upstream reader or a user report; `evidence` links it.
+    Reported,
+    /// Listed from published IDs only. No hardware confirmation yet.
+    #[default]
+    Unverified,
+}
+
+impl Status {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Verified => "Verified",
+            Self::Reported => "Reported",
+            Self::Unverified => "Unverified",
+        }
+    }
+}
+
+/// One USB endpoint (a receiver or a cable) in the bundled registry.
 #[derive(Deserialize)]
 pub(crate) struct Profile {
+    /// The exact USB vendor and product ID, `VVVV:PPPP`.
     pub id: String,
+    /// The display name used when Windows only supplies a generic name.
     pub name: String,
     pub kind: InputKind,
     #[serde(default)]
     pub receiver: bool,
     #[serde(default)]
     pub reader: Reader,
+    /// Stable model code shared by every endpoint of one model. Derived from `name` when absent.
+    #[serde(default)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub model: Option<String>,
+    #[serde(default)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub status: Status,
+    /// What the status rests on: a test date and firmware, or a link to a report.
+    #[serde(default)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub evidence: Option<String>,
+    /// Other names the same hardware is sold or enumerated under.
+    #[serde(default)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub aliases: Vec<String>,
 }
 
 impl Profile {
+    /// The stable model code, for example `vxe-mad-r-series` for all three MAD R endpoints.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn model_id(&self) -> String {
+        self.model.clone().unwrap_or_else(|| slug(&self.name))
+    }
+
     pub(crate) fn matches_kind(&self, kind: InputKind) -> bool {
         self.kind == kind
             || (self.kind == InputKind::Other
@@ -41,6 +89,131 @@ pub(crate) fn usb_is_receiver(profile: Option<&Profile>, names: &[Option<&str>])
         },
         |profile| profile.receiver,
     )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn slug(name: &str) -> String {
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.trim_end_matches('-').to_owned()
+}
+
+/// Words that say what a device is without saying which device it is.
+const GENERIC_WORDS: &[&str] = &[
+    "2",
+    "4",
+    "4g",
+    "2.4",
+    "2.4g",
+    "2.4ghz",
+    "1k",
+    "4k",
+    "8k",
+    "adapter",
+    "bluetooth",
+    "composite",
+    "device",
+    "dongle",
+    "gaming",
+    "ghz",
+    "hid",
+    "input",
+    "keyboard",
+    "mini",
+    "mouse",
+    "nano",
+    "optical",
+    "receiver",
+    "rf",
+    "the",
+    "usb",
+    "wireless",
+];
+
+/// True for names such as "USB Receiver", "2.4G Wireless Mouse" or "HID-compliant mouse".
+pub(crate) fn generic_name(name: &str) -> bool {
+    if generic_gamepad_name(name) {
+        return true;
+    }
+    let lower = name.trim().to_ascii_lowercase();
+    let mut words = lower
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .map(|word| word.trim_matches('.'))
+        .filter(|word| !word.is_empty())
+        .peekable();
+    words.peek().is_none() || words.all(|word| GENERIC_WORDS.contains(&word))
+}
+
+pub(crate) fn generic_gamepad_name(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    [
+        "hid-compliant",
+        "usb input device",
+        "usb composite",
+        "hid keyboard",
+        "hid mouse",
+        "standard ps/2",
+        "usb controller",
+        "controller (xbox",
+        "xinput compatible",
+        "xinput controller",
+        "xbox gaming device",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+        || matches!(
+            name.as_str(),
+            "controller" | "game controller" | "gamepad" | "usb gamepad"
+        )
+}
+
+/// Every name source for one HID device, best first.
+#[derive(Default)]
+pub(crate) struct NameSources<'a> {
+    /// The name the game-controller API reports.
+    pub raw: Option<&'a str>,
+    /// Friendly, bus-reported and driver names from the Windows device tree, nearest node first.
+    pub windows: &'a [String],
+    /// The HID product string.
+    pub product: Option<&'a str>,
+    /// The registry name for the exact USB ID.
+    pub catalog: Option<&'a str>,
+    /// A model confirmed by a name rule, such as the Akko TAC75 HE.
+    pub confirmed: Option<&'a str>,
+    /// Shown when nothing else names the device.
+    pub fallback: &'a str,
+}
+
+/// Picks the display name: a specific name from the device or Windows, then the registry name,
+/// then any generic name, so a "USB Receiver" never hides a known model.
+pub(crate) fn display_name<'a>(sources: &NameSources<'a>) -> &'a str {
+    let specific = |name: &Option<&'a str>| name.filter(|name| !generic_name(name));
+    let windows_specific = sources
+        .windows
+        .iter()
+        .map(String::as_str)
+        .find(|name| !generic_name(name));
+    let windows_any = sources
+        .windows
+        .iter()
+        .map(String::as_str)
+        .find(|name| !name.trim().is_empty());
+    specific(&sources.raw)
+        .or(windows_specific)
+        .or(specific(&sources.product))
+        .or(sources.catalog)
+        .or(sources.confirmed)
+        .or(sources.raw.filter(|name| !generic_gamepad_name(name)))
+        .or(windows_any.filter(|name| !generic_gamepad_name(name)))
+        .or(sources.product)
+        .or(sources.raw)
+        .unwrap_or(sources.fallback)
 }
 
 fn catalog() -> &'static [Profile] {
@@ -188,6 +361,296 @@ mod tests {
         }
         assert!(usb_is_receiver(None, &[Some("Wireless receiver")]));
         assert!(!usb_is_receiver(None, &[Some("Wireless mouse")]));
+    }
+
+    #[test]
+    fn generic_names_are_recognised_without_hiding_brand_names() {
+        for generic in [
+            "USB Receiver",
+            "2.4G Wireless Receiver",
+            "2.4 GHz Wireless Receiver",
+            "Wireless Mouse",
+            "Gaming Mouse",
+            "USB Gaming Keyboard",
+            "Nano Receiver",
+            "HID-compliant mouse",
+            "USB Input Device",
+            "   ",
+        ] {
+            assert!(generic_name(generic), "{generic:?} should be generic");
+        }
+        for specific in [
+            "VXE 8K Receiver",
+            "Pulsar X2",
+            "Keychron Link",
+            "Logitech G Pro Wireless",
+            "ATK Mercury",
+            "Razer Viper V3 Pro",
+        ] {
+            assert!(!generic_name(specific), "{specific:?} names a product");
+        }
+    }
+
+    fn windows(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn registry_name_replaces_a_generic_windows_name() {
+        let names = windows(&["USB Receiver", "HID-compliant mouse"]);
+        let sources = NameSources {
+            windows: &names,
+            product: Some("2.4G Mouse"),
+            catalog: Some("VXE MAD R series"),
+            fallback: "USB mouse",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "VXE MAD R series");
+    }
+
+    #[test]
+    fn a_specific_device_name_wins_over_the_registry_family_name() {
+        let names = windows(&["USB Receiver", "Razer Viper V3 Pro"]);
+        let sources = NameSources {
+            windows: &names,
+            catalog: Some("Razer wireless receiver"),
+            fallback: "USB mouse",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "Razer Viper V3 Pro");
+        let sources = NameSources {
+            product: Some("Logitech G Pro Wireless"),
+            catalog: Some("Logitech LIGHTSPEED receiver"),
+            fallback: "USB mouse",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "Logitech G Pro Wireless");
+    }
+
+    #[test]
+    fn unknown_devices_keep_their_windows_name_or_the_fallback() {
+        let names = windows(&["Wireless Mouse"]);
+        let sources = NameSources {
+            windows: &names,
+            fallback: "USB mouse",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "Wireless Mouse");
+        let names = windows(&["HID-compliant mouse"]);
+        let sources = NameSources {
+            windows: &names,
+            fallback: "USB mouse",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "USB mouse");
+        let sources = NameSources {
+            product: Some("2.4G Mouse"),
+            fallback: "USB mouse",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "2.4G Mouse");
+    }
+
+    #[test]
+    fn controller_names_skip_xbox_compatibility_labels() {
+        let names = windows(&["Xbox Gaming Device", "GameSir G7 Pro"]);
+        let sources = NameSources {
+            raw: Some("Controller (Xbox One For Windows)"),
+            windows: &names,
+            fallback: "USB controller",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "GameSir G7 Pro");
+        // With nothing better, the controller API's own label is kept, as before.
+        let sources = NameSources {
+            raw: Some("Controller (Xbox One For Windows)"),
+            fallback: "USB controller",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "Controller (Xbox One For Windows)");
+    }
+
+    #[test]
+    fn a_name_rule_applies_when_windows_only_has_generic_names() {
+        let names = windows(&["USB Input Device"]);
+        let sources = NameSources {
+            windows: &names,
+            product: Some("USB Keyboard"),
+            confirmed: Some("Akko TAC75 HE"),
+            fallback: "USB keyboard",
+            ..NameSources::default()
+        };
+        assert_eq!(display_name(&sources), "Akko TAC75 HE");
+    }
+
+    #[test]
+    fn every_registry_model_has_one_code_one_kind_and_justified_status() {
+        let mut kinds = std::collections::BTreeMap::new();
+        for profile in catalog() {
+            assert_eq!(profile.name.trim(), profile.name, "{}", profile.id);
+            assert!(
+                !generic_name(&profile.name),
+                "{} has a generic name",
+                profile.id
+            );
+            let model = profile.model_id();
+            assert!(!model.is_empty());
+            assert!(
+                model
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                "{model}"
+            );
+            let kind = *kinds.entry(model.clone()).or_insert(profile.kind);
+            assert_eq!(kind, profile.kind, "{model} mixes device kinds");
+            if profile.status != Status::Unverified {
+                assert!(
+                    profile
+                        .evidence
+                        .as_deref()
+                        .is_some_and(|e| !e.trim().is_empty()),
+                    "{} needs evidence for its status",
+                    profile.id
+                );
+            }
+            for alias in &profile.aliases {
+                assert!(
+                    !alias.trim().is_empty(),
+                    "{} has an empty alias",
+                    profile.id
+                );
+            }
+        }
+    }
+
+    fn render_registry() -> String {
+        use std::collections::BTreeMap;
+        use std::fmt::Write;
+        struct Model<'a> {
+            name: &'a str,
+            receivers: Vec<&'a str>,
+            cables: Vec<&'a str>,
+            reader: Reader,
+            status: Status,
+        }
+        let sections = [
+            (InputKind::Mouse, "Mice"),
+            (InputKind::Keyboard, "Keyboards"),
+            (InputKind::Other, "Mice and keyboards on shared receivers"),
+            (InputKind::Headset, "Headsets and earbuds"),
+            (InputKind::Gamepad, "Controllers"),
+        ];
+        let mut models: BTreeMap<String, Model> = BTreeMap::new();
+        for profile in catalog() {
+            let model = models.entry(profile.model_id()).or_insert(Model {
+                name: &profile.name,
+                receivers: Vec::new(),
+                cables: Vec::new(),
+                reader: profile.reader,
+                status: profile.status,
+            });
+            if profile.receiver {
+                model.receivers.push(&profile.id);
+            } else {
+                model.cables.push(&profile.id);
+            }
+            if profile.reader != Reader::Inventory {
+                model.reader = profile.reader;
+            }
+            // A model is only as confirmed as its least confirmed endpoint.
+            if profile.status == Status::Unverified
+                || (profile.status == Status::Reported && model.status == Status::Verified)
+            {
+                model.status = profile.status;
+            }
+        }
+        let count = |status| {
+            models
+                .values()
+                .filter(|model| model.status == status)
+                .count()
+        };
+        let mut out = String::new();
+        let _ = write!(
+            out,
+            "# Device registry\n\n\
+             This page is generated from `assets/devices/catalog.json`. Do not edit it by hand: \
+             run `GEARDOT_UPDATE_DOCS=1 cargo test` after changing the catalogue.\n\n\
+             The registry holds {} USB endpoints for {} models. {} models are verified on \
+             hardware, {} are reported working and {} are unverified.\n\n\
+             - **Model code** is shared by every receiver and cable of one model.\n\
+             - **Battery** names GearDot's built-in reader. *Shared readers* means the bundled \
+             BatteryHub, W.D.B.M or HeadsetControl readers, or Windows, supply the level; \
+             see [Device compatibility](device-support.md).\n\
+             - **Status**: *Verified* was tested with GearDot on the device, *Reported* has an \
+             upstream or user report, and *Unverified* is listed from published IDs only.\n\n\
+             Bluetooth devices are identified by radio identity and are not listed here.\n",
+            catalog().len(),
+            models.len(),
+            count(Status::Verified),
+            count(Status::Reported),
+            count(Status::Unverified),
+        );
+        for (kind, title) in sections {
+            let mut rows: Vec<_> = models
+                .iter()
+                .filter(|(_, model)| {
+                    catalog()
+                        .iter()
+                        .find(|profile| profile.name == model.name)
+                        .is_some_and(|profile| profile.kind == kind)
+                })
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            rows.sort_by_key(|(_, model)| model.name.to_ascii_lowercase());
+            let _ = write!(
+                out,
+                "\n## {title}\n\n| Model | Model code | Receiver IDs | Cable IDs | Battery | Status |\n|---|---|---|---|---|---|\n"
+            );
+            for (code, model) in rows {
+                let ids = |ids: &[&str]| {
+                    if ids.is_empty() {
+                        "—".to_owned()
+                    } else {
+                        ids.iter()
+                            .map(|id| format!("`{id}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                };
+                let reader = match model.reader {
+                    Reader::Inventory => "Shared readers",
+                    Reader::G435 => "GearDot G435",
+                    Reader::MadR => "GearDot MAD R",
+                    Reader::DualSenseUsb => "GearDot DualSense USB",
+                };
+                let _ = writeln!(
+                    out,
+                    "| {} | `{code}` | {} | {} | {reader} | {} |",
+                    model.name,
+                    ids(&model.receivers),
+                    ids(&model.cables),
+                    model.status.label()
+                );
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn registry_page_matches_the_catalogue() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/device-registry.md");
+        let expected = render_registry();
+        if std::env::var_os("GEARDOT_UPDATE_DOCS").is_some() {
+            std::fs::write(path, &expected).unwrap();
+        }
+        let actual = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            actual.replace("\r\n", "\n") == expected,
+            "docs/device-registry.md is out of date: run GEARDOT_UPDATE_DOCS=1 cargo test"
+        );
     }
 
     #[test]

@@ -8,6 +8,8 @@ Each entry below applies only to the listed connection. A device may be detected
 
 See the [device reference audit](device-reference-audit.md) for the supplied model lists and exact catalogue ID matches.
 
+The [device registry](device-registry.md) lists every catalogued USB ID with its model code and verification status. To report a device, open a [device report](../../../issues/new?template=device-report.yml) with its diagnostic report.
+
 ## Newly matched endpoints
 
 - Force One Phantom PRO over its `3554:F5CC` receiver and `3554:F5CA` cable uses the [existing CompX report-8 protocol](https://github.com/ferloom/Wireless-Device-Battery-Monitor/pull/624).
