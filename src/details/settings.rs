@@ -338,11 +338,21 @@ impl DetailsCard {
                 {
                     self.save_settings();
                 }
-                if ui.button("Restore defaults").clicked() {
-                    self.settings = Settings::default();
+                if ui
+                    .button("Restore defaults")
+                    .on_hover_text("Start with Windows and HID calibrations are kept.")
+                    .clicked()
+                {
+                    // Calibrations are measured device data and startup is a Windows
+                    // choice; resetting the look and alerts should not lose either.
+                    self.settings = Settings {
+                        start_with_windows: self.settings.start_with_windows,
+                        hid_calibrations: self.settings.hid_calibrations.clone(),
+                        ..Settings::default()
+                    };
                     self.messages[self.page as usize] = Some((
                         true,
-                        "Defaults loaded. Click Save settings to apply.".into(),
+                        "Defaults loaded. Select Save settings to apply.".into(),
                     ));
                 }
             });
@@ -548,20 +558,35 @@ impl DetailsCard {
                             .small()
                             .weak(),
                         );
+                        // One master switch first; the places below only apply while it is on.
+                        let mut shown = self.settings.profile_visible(&identity);
+                        if setting_check(ui, &mut shown, "Show device")
+                            .on_hover_text(
+                                "Turn off to hide this device in Devices, on the taskbar and in \
+                                 the slider.",
+                            )
+                            .changed()
+                        {
+                            self.settings.set_profile_visible(&identity, shown);
+                        }
                         let placement_id = self.settings.linked_profile(&identity).to_owned();
                         let mut placement = self.settings.placement(&placement_id);
                         let original_placement = placement;
-                        setting_check(ui, &mut placement.devices, "Show in Devices");
                         let has_battery = card.level.is_some();
-                        let mut taskbar = placement.taskbar.unwrap_or(has_battery);
-                        let mut edge = placement.edge.unwrap_or(has_battery);
-                        if setting_check(ui, &mut taskbar, "Show on taskbar indicator").changed() {
-                            placement.taskbar = Some(taskbar);
-                        }
-                        if setting_check(ui, &mut edge, "Show in edge slider").changed() {
-                            placement.edge = Some(edge);
-                        }
-                        setting_check(ui, &mut placement.pinned, "Pin to top");
+                        ui.add_enabled_ui(shown, |ui| {
+                            setting_check(ui, &mut placement.devices, "Show in Devices");
+                            let mut taskbar = placement.taskbar.unwrap_or(has_battery);
+                            let mut edge = placement.edge.unwrap_or(has_battery);
+                            if setting_check(ui, &mut taskbar, "Show on taskbar indicator")
+                                .changed()
+                            {
+                                placement.taskbar = Some(taskbar);
+                            }
+                            if setting_check(ui, &mut edge, "Show in edge slider").changed() {
+                                placement.edge = Some(edge);
+                            }
+                            setting_check(ui, &mut placement.pinned, "Pin to top");
+                        });
                         use wireless_battery_monitor::preferences::{Accent, InputKind};
                         setting_combo(
                             ui,
@@ -615,17 +640,10 @@ impl DetailsCard {
                                         }
                                     });
                                 }
-                                let (visible, name) = match kind {
-                                    DeviceKind::Headset => (
-                                        &mut self.settings.show_headset,
-                                        &mut self.settings.headset_name,
-                                    ),
-                                    DeviceKind::Mouse => (
-                                        &mut self.settings.show_mouse,
-                                        &mut self.settings.mouse_name,
-                                    ),
+                                let name = match kind {
+                                    DeviceKind::Headset => &mut self.settings.headset_name,
+                                    DeviceKind::Mouse => &mut self.settings.mouse_name,
                                 };
-                                setting_check(ui, visible, "Show device");
                                 setting_row(ui, "Display name", |ui, label| {
                                     ui.add(
                                         egui::TextEdit::singleline(name)
@@ -674,7 +692,6 @@ impl DetailsCard {
                                     .cloned()
                                     .unwrap_or_default();
                                 let mut edited = original.clone();
-                                setting_check(ui, &mut edited.visible, "Show device");
                                 setting_row(ui, "Display name", |ui, label| {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut edited.name)
@@ -723,41 +740,48 @@ impl DetailsCard {
                 &mut self.settings.taskbar_widget,
                 "Enable taskbar indicators",
             );
-            if self.settings.independent_displays {
+            // Layout, size and readings are per display in independent mode; the options
+            // below that stay global (grouping, tray icon, animation) are always shown.
+            let independent = self.settings.independent_displays;
+            if independent {
                 ui.weak(
                     "Each display has its own layout and readings under Display settings below.",
                 );
-                return;
+            } else {
+                setting_check(
+                    ui,
+                    &mut self.settings.taskbar_system_usage,
+                    "Show CPU, GPU and RAM on the taskbar",
+                );
+                setting_combo(
+                    ui,
+                    "Taskbar layout",
+                    self.settings.taskbar_mode.label(),
+                    |ui| {
+                        for mode in wireless_battery_monitor::preferences::TaskbarMode::ALL {
+                            ui.selectable_value(
+                                &mut self.settings.taskbar_mode,
+                                mode,
+                                mode.label(),
+                            );
+                        }
+                    },
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.connection_icons,
+                    "Show connection icons on the taskbar",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.taskbar_background,
+                    "Show background behind taskbar battery readings",
+                );
             }
-            setting_check(
-                ui,
-                &mut self.settings.taskbar_system_usage,
-                "Show CPU, GPU and RAM on the taskbar",
-            );
-            setting_combo(
-                ui,
-                "Taskbar layout",
-                self.settings.taskbar_mode.label(),
-                |ui| {
-                    for mode in wireless_battery_monitor::preferences::TaskbarMode::ALL {
-                        ui.selectable_value(&mut self.settings.taskbar_mode, mode, mode.label());
-                    }
-                },
-            );
-            setting_check(
-                ui,
-                &mut self.settings.connection_icons,
-                "Show connection icons on the taskbar",
-            );
             setting_check(
                 ui,
                 &mut self.settings.taskbar_group_by_type,
                 "Show one icon per device type (hover to see each device)",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.taskbar_background,
-                "Show background behind taskbar battery readings",
             );
             let readings =
                 taskbar::widget_readings(&self.settings, &current_snapshot(), unix_now());
@@ -782,23 +806,31 @@ impl DetailsCard {
                     );
                 }
             });
-            setting_slider(
-                ui,
-                "Indicator size",
-                egui::Slider::new(&mut self.settings.widget_scale, 80..=130).suffix("%"),
-            );
-            monitor_picker(ui, "Taskbar display", &mut self.settings.monitor_slot);
-            setting_slider(
-                ui,
-                "Left offset",
-                egui::Slider::new(&mut self.settings.widget_offset, 0..=240).suffix(" px"),
-            );
-            setting_check(
-                ui,
-                &mut self.settings.animate_charging,
-                "Animate charging indicator",
-            );
-            self.widget_preview(ui, &readings, false);
+            if !independent {
+                setting_slider(
+                    ui,
+                    "Indicator size",
+                    egui::Slider::new(&mut self.settings.widget_scale, 80..=130).suffix("%"),
+                );
+                monitor_picker(ui, "Taskbar display", &mut self.settings.monitor_slot);
+                setting_slider(
+                    ui,
+                    "Left offset",
+                    egui::Slider::new(&mut self.settings.widget_offset, 0..=240).suffix(" px"),
+                );
+            }
+            let reduce_motion = self.settings.reduce_motion;
+            ui.add_enabled_ui(!reduce_motion, |ui| {
+                setting_check(
+                    ui,
+                    &mut self.settings.animate_charging,
+                    "Animate charging on the taskbar",
+                )
+                .on_disabled_hover_text("Reduce motion is on under Appearance.");
+            });
+            if !independent {
+                self.widget_preview(ui, &readings, false);
+            }
         });
         settings_group(ui, "Screen-edge slider", |ui| {
             setting_check(
@@ -836,7 +868,11 @@ impl DetailsCard {
                             .suffix("%"),
                     );
                 }
-                setting_check(ui, &mut slider.animate, "Animate charging indicator");
+                let reduce_motion = self.settings.reduce_motion;
+                ui.add_enabled_ui(!reduce_motion, |ui| {
+                    setting_check(ui, &mut slider.animate, "Animate charging in the slider")
+                        .on_disabled_hover_text("Reduce motion is on under Appearance.");
+                });
                 ui.separator();
                 ui.label(heading("Animation").size(SECTION_TITLE_SIZE));
                 let timing = &mut self.settings.edge_timing;
@@ -898,42 +934,46 @@ impl DetailsCard {
                 &mut self.settings.battery_alerts_muted,
                 "Mute battery and connection alerts",
             );
-            setting_check(
-                ui,
-                &mut self.settings.low_notifications,
-                "Notify when battery is low",
-            );
-            ui.add_enabled_ui(self.settings.low_notifications, |ui| {
-                setting_slider(
+            // Muting overrides every alert below, so they are greyed out while muted.
+            ui.add_enabled_ui(!self.settings.battery_alerts_muted, |ui| {
+                setting_check(
                     ui,
-                    "Low battery",
-                    egui::Slider::new(&mut self.settings.low_threshold, 5..=50).suffix("%"),
-                )
+                    &mut self.settings.low_notifications,
+                    "Notify when battery is low",
+                );
+                ui.add_enabled_ui(self.settings.low_notifications, |ui| {
+                    setting_slider(
+                        ui,
+                        "Low battery",
+                        egui::Slider::new(&mut self.settings.low_threshold, 5..=50).suffix("%"),
+                    )
+                });
+                setting_check(
+                    ui,
+                    &mut self.settings.full_notifications,
+                    "Notify when charging is complete",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.controller_vibration,
+                    "Vibrate supported XInput controllers when battery is low",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.connection_alerts,
+                    "Show battery when a supported device reconnects",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.notification_sound,
+                    "Play notification sound (Windows settings apply)",
+                );
             });
-            setting_check(
-                ui,
-                &mut self.settings.full_notifications,
-                "Notify when charging is complete",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.controller_vibration,
-                "Vibrate supported XInput controllers when battery is low",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.connection_alerts,
-                "Show battery when a supported device reconnects",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.notification_sound,
-                "Play notification sound (Windows settings apply)",
-            );
             let muted = self.original.battery_alerts_muted
                 || TemporaryMute::load().active(unix_now(), &current_snapshot().monitor_session);
             if ui
                 .add_enabled(!muted, egui::Button::new("Test notification"))
+                .on_disabled_hover_text("Alerts are muted. Unmute them to send a test.")
                 .clicked()
             {
                 self.notifier

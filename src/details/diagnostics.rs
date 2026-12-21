@@ -107,7 +107,7 @@ impl DetailsCard {
             if cards.is_empty() {
                 ui.weak("No devices detected. Connect a device, then select Rescan.");
             }
-            for card in &cards {
+            for (index, card) in cards.iter().enumerate() {
                 let source = match &card.profile {
                     ProfileKey::BuiltIn(kind) => {
                         if snapshot.reading(*kind, now).estimated {
@@ -126,15 +126,14 @@ impl DetailsCard {
                     (_, Some(level)) => format!("{level} · {source}"),
                     _ => "No battery".to_owned(),
                 };
-                ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(&card.name).strong()).truncate());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("{} · {battery}", card.connection.label()))
-                                .color(colour(palette.muted)),
-                        );
-                    });
-                });
+                if index > 0 {
+                    ui.separator();
+                }
+                ui.label(egui::RichText::new(&card.name).strong());
+                ui.label(
+                    egui::RichText::new(format!("{} · {battery}", card.connection.label()))
+                        .color(colour(palette.muted)),
+                );
             }
         });
 

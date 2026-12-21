@@ -667,6 +667,25 @@ impl Settings {
         }
     }
 
+    /// Shows or hides a device everywhere: Devices, the taskbar and the slider.
+    pub fn set_profile_visible(&mut self, id: &str, visible: bool) {
+        let id = self.linked_profile(id).to_owned();
+        match DeviceKind::ALL
+            .into_iter()
+            .find(|kind| kind.profile_id() == id)
+        {
+            Some(DeviceKind::Headset) => self.show_headset = visible,
+            Some(DeviceKind::Mouse) => self.show_mouse = visible,
+            None => {
+                let profile = self.detected_profiles.entry(id.clone()).or_default();
+                profile.visible = visible;
+                if *profile == DetectedProfile::default() {
+                    self.detected_profiles.remove(&id);
+                }
+            }
+        }
+    }
+
     pub fn set_display_name(&mut self, id: &str, name: &str) {
         let name = validated_name(name);
         if id == DeviceKind::Headset.profile_id() {
@@ -888,10 +907,16 @@ impl Settings {
         }
     }
     pub fn load() -> Self {
-        match data_dir() {
+        let mut settings = match data_dir() {
             Ok(dir) => Self::load_in(&dir),
             Err(_) => Self::default().validated(),
+        };
+        // Portable copies never start with Windows, even with settings copied from an
+        // installed copy; otherwise Settings would show a change that cannot be saved.
+        if is_portable() {
+            settings.start_with_windows = false;
         }
+        settings
     }
     pub fn save(&self) -> io::Result<()> {
         write_json("settings.json", &self.clone().validated())
@@ -2518,5 +2543,19 @@ mod connection_identity_tests {
         );
         settings.taskbar_widget = false;
         assert!(!display.taskbar_options(settings.widget_options()).taskbar);
+    }
+
+    #[test]
+    fn showing_a_device_again_leaves_no_empty_profile() {
+        let mut settings = Settings::default();
+        settings.set_profile_visible("hid-1234", false);
+        assert!(!settings.profile_visible("hid-1234"));
+        settings.set_profile_visible("hid-1234", true);
+        assert!(settings.profile_visible("hid-1234"));
+        assert!(settings.detected_profiles.is_empty());
+
+        let headset = DeviceKind::Headset.profile_id();
+        settings.set_profile_visible(headset, false);
+        assert!(!settings.show_headset && settings.show_mouse);
     }
 }
