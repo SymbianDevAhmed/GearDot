@@ -1,0 +1,9 @@
+# cargo audit settings. Every ignored advisory needs a reason and a review date.
+[advisories]
+ignore = [
+    # quick-xml 0.30 reaches the lock file only through eframe's Linux screen-reader
+    # support (accesskit_unix -> atspi -> zbus_xml). GearDot builds for Windows only, so
+    # this code is never compiled into a release. Review when eframe is upgraded.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]

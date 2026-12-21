@@ -365,9 +365,21 @@ impl MadRVariant {
     }
 }
 
+/// Version of the settings file this build writes. Raise it, and add a step to
+/// `Settings::migrate`, whenever a saved field is renamed, removed or reinterpreted.
+pub const SETTINGS_VERSION: u32 = 2;
+
+/// Files written before versioning carry no number and are version 1.
+fn legacy_settings_version() -> u32 {
+    1
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The settings file format; see `SETTINGS_VERSION`.
+    #[serde(default = "legacy_settings_version")]
+    pub settings_version: u32,
     pub start_with_windows: bool,
     pub low_notifications: bool,
     pub full_notifications: bool,
@@ -428,6 +440,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            settings_version: SETTINGS_VERSION,
             start_with_windows: false,
             low_notifications: true,
             full_notifications: true,
@@ -720,7 +733,51 @@ impl Settings {
         write_json("settings-backup.json", &self.clone().validated())
     }
     pub fn restore_backup() -> io::Result<Self> {
-        read_json::<Self>("settings-backup.json").map(Self::validated)
+        read_json::<Self>("settings-backup.json").map(|mut settings| {
+            if settings.settings_version < SETTINGS_VERSION {
+                settings.migrate();
+            }
+            settings.validated()
+        })
+    }
+
+    /// Brings settings saved by an older GearDot up to `SETTINGS_VERSION`.
+    fn migrate(&mut self) {
+        // Version 1 → 2: the format is unchanged; the file only gains its version number.
+        self.settings_version = SETTINGS_VERSION;
+    }
+
+    /// Reads `settings.json` from `dir`, never losing a file this build cannot fully use:
+    /// an unreadable file, a file from an older version before migration, and a file from a
+    /// newer version are each copied aside before GearDot can overwrite them.
+    fn load_in(dir: &std::path::Path) -> Self {
+        let Ok(bytes) = fs::read(dir.join("settings.json")) else {
+            return Self::default().validated();
+        };
+        let keep_copy = |name: &str| {
+            let copy = dir.join(name);
+            if !copy.exists() {
+                let _ = fs::write(copy, &bytes);
+            }
+        };
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(mut settings) => {
+                if settings.settings_version > SETTINGS_VERSION {
+                    keep_copy("settings-from-newer-version.json");
+                } else if settings.settings_version < SETTINGS_VERSION {
+                    keep_copy(&format!(
+                        "settings-v{}-before-upgrade.json",
+                        settings.settings_version
+                    ));
+                    settings.migrate();
+                }
+                settings.validated()
+            }
+            Err(_) => {
+                keep_copy("settings-unreadable.json");
+                Self::default().validated()
+            }
+        }
     }
     pub fn default_profile(&self) -> DeviceProfile {
         DeviceProfile {
@@ -811,9 +868,10 @@ impl Settings {
         }
     }
     pub fn load() -> Self {
-        read_json::<Self>("settings.json")
-            .unwrap_or_default()
-            .validated()
+        match data_dir() {
+            Ok(dir) => Self::load_in(&dir),
+            Err(_) => Self::default().validated(),
+        }
     }
     pub fn save(&self) -> io::Result<()> {
         write_json("settings.json", &self.clone().validated())
@@ -868,9 +926,24 @@ pub fn data_dir() -> io::Result<PathBuf> {
 }
 
 fn local_data_dir() -> io::Result<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("G435Battery"))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA unavailable"))
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        std::env::var_os("LOCALAPPDATA").map(|base| resolve_data_dir(std::path::Path::new(&base)))
+    })
+    .clone()
+    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA unavailable"))
+}
+
+/// GearDot's folder under `base`. The folder from before the rename, `G435Battery`, is moved
+/// on first use. If Windows cannot move it yet (for example while an older copy is still
+/// running), the old folder keeps being used and the move is retried at the next start.
+fn resolve_data_dir(base: &std::path::Path) -> PathBuf {
+    let current = base.join("GearDot");
+    let legacy = base.join("G435Battery");
+    if !current.exists() && legacy.is_dir() && fs::rename(&legacy, &current).is_err() {
+        return legacy;
+    }
+    current
 }
 
 pub fn live_data_dir() -> io::Result<PathBuf> {
@@ -1644,6 +1717,96 @@ impl AlertTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("geardot-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn settings_without_a_version_are_upgraded_and_kept_aside() {
+        let dir = scratch("settings-v1");
+        let old = r#"{"low_threshold": 25, "start_with_windows": true}"#;
+        fs::write(dir.join("settings.json"), old).unwrap();
+        let settings = Settings::load_in(&dir);
+        assert_eq!(settings.settings_version, SETTINGS_VERSION);
+        assert_eq!(
+            settings.low_threshold, 25,
+            "existing values survive the upgrade"
+        );
+        assert!(settings.start_with_windows);
+        assert_eq!(
+            fs::read_to_string(dir.join("settings-v1-before-upgrade.json")).unwrap(),
+            old
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_kept_before_defaults_are_used() {
+        let dir = scratch("settings-broken");
+        fs::write(dir.join("settings.json"), "{ not json").unwrap();
+        let settings = Settings::load_in(&dir);
+        assert_eq!(settings, Settings::default().validated());
+        assert_eq!(
+            fs::read_to_string(dir.join("settings-unreadable.json")).unwrap(),
+            "{ not json"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_from_a_newer_version_are_kept_aside() {
+        let dir = scratch("settings-newer");
+        let newer = format!(
+            r#"{{"settings_version": {}, "low_threshold": 30, "future_option": true}}"#,
+            SETTINGS_VERSION + 1
+        );
+        fs::write(dir.join("settings.json"), &newer).unwrap();
+        let settings = Settings::load_in(&dir);
+        assert_eq!(settings.low_threshold, 30);
+        assert_eq!(
+            fs::read_to_string(dir.join("settings-from-newer-version.json")).unwrap(),
+            newer
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn current_settings_load_without_extra_files() {
+        let dir = scratch("settings-current");
+        let saved = serde_json::to_vec(&Settings::default()).unwrap();
+        fs::write(dir.join("settings.json"), saved).unwrap();
+        assert_eq!(Settings::load_in(&dir), Settings::default().validated());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(
+            Settings::load_in(&dir.join("missing")),
+            Settings::default().validated()
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_old_data_folder_moves_to_the_new_name_once() {
+        let base = scratch("data-dir");
+        fs::create_dir_all(base.join("G435Battery/runtime")).unwrap();
+        fs::write(base.join("G435Battery/settings.json"), "{}").unwrap();
+        let dir = resolve_data_dir(&base);
+        assert_eq!(dir, base.join("GearDot"));
+        assert!(dir.join("settings.json").is_file());
+        assert!(dir.join("runtime").is_dir());
+        assert!(!base.join("G435Battery").exists());
+        // A later start uses the moved folder and leaves any recreated old folder alone.
+        fs::create_dir_all(base.join("G435Battery")).unwrap();
+        assert_eq!(resolve_data_dir(&base), base.join("GearDot"));
+        assert!(base.join("G435Battery").exists());
+        let fresh = scratch("data-dir-fresh");
+        assert_eq!(resolve_data_dir(&fresh), fresh.join("GearDot"));
+        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(fresh);
+    }
     fn mouse(level: u8, charging: bool) -> BatteryReading {
         BatteryReading::from_reported(3900, level, charging).unwrap()
     }

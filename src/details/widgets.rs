@@ -662,6 +662,7 @@ pub(super) enum CardAction {
     SetPinned(bool),
     Rename,
     CopyReport,
+    ReportOnGitHub,
     Link,
     Unlink,
     History,
@@ -907,6 +908,16 @@ pub(super) fn draw_device_card(
                                                 action = Some(CardAction::CopyReport);
                                                 ui.close_menu();
                                             }
+                                            if ui
+                                                .button("Report this device on GitHub…")
+                                                .on_hover_text(
+                                                    "Opens a filled-in device report in your browser",
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(CardAction::ReportOnGitHub);
+                                                ui.close_menu();
+                                            }
                                             let link_action = if linked {
                                                 ("Unlink connections", CardAction::Unlink)
                                             } else {
@@ -959,4 +970,115 @@ pub(super) fn draw_device_card(
             });
         });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    fn card(name: &str, kind: DeviceGlyph, level: Option<u8>) -> DeviceCard {
+        DeviceCard {
+            profile: ProfileKey::Detected(format!("test:{name}")),
+            noise_control: NoiseControl::Unavailable,
+            name: name.into(),
+            kind,
+            level,
+            coarse: None,
+            connection: Connection::Dongle,
+            status: String::new(),
+            earbuds: None,
+            battery_note: None,
+            colour: Color32::WHITE,
+            approximate: false,
+            stale_age: None,
+        }
+    }
+
+    fn options(forecast: Option<&str>, actions: bool) -> CardOptions {
+        CardOptions {
+            actions,
+            linked: false,
+            history_enabled: false,
+            placement: Default::default(),
+            compact: false,
+            reorder: false,
+            forecast: forecast.map(str::to_owned),
+        }
+    }
+
+    /// The first frame installs GearDot's fonts, as the window does at start.
+    fn render(card: DeviceCard, options: impl Fn() -> CardOptions + 'static) -> Harness<'static> {
+        let mut fonts_ready = false;
+        let mut harness = Harness::new_ui(move |ui| {
+            if !fonts_ready {
+                install_typography(ui.ctx());
+                fonts_ready = true;
+                return;
+            }
+            draw_device_card(ui, &card, Palette::for_theme(false), options());
+        });
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn card_shows_name_level_and_connection() {
+        let harness = render(card("VXE MAD R", DeviceGlyph::Mouse, Some(95)), || {
+            options(None, false)
+        });
+        harness.get_by_label("VXE MAD R");
+        harness.get_by_label("95%");
+        harness.get_by_label("Mouse · Dongle");
+    }
+
+    #[test]
+    fn card_adds_the_forecast_after_the_connection() {
+        let harness = render(card("VXE MAD R", DeviceGlyph::Mouse, Some(54)), || {
+            options(Some("About 6 h left"), false)
+        });
+        harness.get_by_label("Mouse · Dongle · About 6 h left");
+    }
+
+    #[test]
+    fn approximate_levels_carry_a_tilde() {
+        let mut estimated = card("Logitech G435", DeviceGlyph::Headset, Some(95));
+        estimated.approximate = true;
+        let harness = render(estimated, || options(None, false));
+        harness.get_by_label("~95%");
+    }
+
+    #[test]
+    fn card_without_a_battery_shows_no_level() {
+        let harness = render(card("Akko Keyboard", DeviceGlyph::Keyboard, None), || {
+            options(None, false)
+        });
+        harness.get_by_label("Akko Keyboard");
+        assert!(harness.query_by_label_contains("%").is_none());
+    }
+
+    #[test]
+    fn card_actions_are_named_for_screen_readers() {
+        let harness = render(card("VXE MAD R", DeviceGlyph::Mouse, Some(95)), || {
+            options(None, true)
+        });
+        harness.get_by_label("Device actions");
+        harness.get_by_label("Pin device");
+    }
+
+    #[test]
+    fn check_control_reports_its_label() {
+        let mut value = false;
+        let mut fonts_ready = false;
+        let mut harness = Harness::new_ui(move |ui| {
+            if !fonts_ready {
+                install_typography(ui.ctx());
+                fonts_ready = true;
+                return;
+            }
+            setting_check(ui, &mut value, "Check for updates once a day");
+        });
+        harness.run();
+        harness.get_by_label("Check for updates once a day");
+    }
 }

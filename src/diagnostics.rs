@@ -282,9 +282,78 @@ fn append(dir: &Path, name: &str, category: &str, message: &str) -> io::Result<(
     )
 }
 
+/// Address of a new GitHub device report with the model, connection, version and this
+/// device's diagnostic report already filled in, so verifying a device takes one click.
+pub fn device_report_url(
+    name: &str,
+    connection: crate::battery::Connection,
+    report: &str,
+) -> String {
+    use crate::battery::Connection;
+    let connection = match connection {
+        Connection::Dongle => Some("2.4 GHz receiver (dongle)"),
+        Connection::Usb | Connection::Wired => Some("USB cable"),
+        Connection::Bluetooth => Some("Bluetooth"),
+        Connection::Wireless | Connection::Unknown => None,
+    };
+    let mut url = String::from(
+        "https://github.com/SymbianDevAhmed/GearDot/issues/new?template=device-report.yml",
+    );
+    let fields = [
+        ("title", Some(format!("Device: {name}"))),
+        ("model", Some(name.to_owned())),
+        ("connection", connection.map(str::to_owned)),
+        ("shown-name", Some(name.to_owned())),
+        ("version", Some(env!("CARGO_PKG_VERSION").to_owned())),
+        // Browsers and GitHub accept long addresses, but keep the report to a safe size.
+        ("diagnostics", Some(report.chars().take(4000).collect())),
+    ];
+    for (field, value) in fields {
+        if let Some(value) = value {
+            url.push('&');
+            url.push_str(field);
+            url.push('=');
+            url.push_str(&percent_encode(&value));
+        }
+    }
+    url
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_report_link_fills_the_form() {
+        let url = device_report_url(
+            "VXE MAD R",
+            crate::battery::Connection::Dongle,
+            "- VXE MAD R | Dongle | 95%",
+        );
+        assert!(url.starts_with(
+            "https://github.com/SymbianDevAhmed/GearDot/issues/new?template=device-report.yml&"
+        ));
+        assert!(url.contains("&model=VXE%20MAD%20R"));
+        assert!(url.contains("&connection=2.4%20GHz%20receiver%20%28dongle%29"));
+        assert!(url.contains("&diagnostics=-%20VXE%20MAD%20R%20%7C%20Dongle%20%7C%2095%25"));
+        assert!(url.contains(&format!("&version={}", env!("CARGO_PKG_VERSION"))));
+        let unknown = device_report_url("X", crate::battery::Connection::Unknown, "");
+        assert!(!unknown.contains("&connection="));
+        assert_eq!(percent_encode("é&"), "%C3%A9%26");
+    }
+
     #[test]
     fn log_lines_cannot_inject_new_records() {
         assert_eq!(single_line("hello\nworld\t!"), "hello world !");

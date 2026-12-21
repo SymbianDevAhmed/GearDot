@@ -690,7 +690,7 @@ impl TaskbarWidget {
             let class = wide(if edge {
                 "WbmEdgeSlider"
             } else {
-                "G435BatteryTaskbarWidget"
+                "GearDotTaskbarWidget"
             });
             let instance = GetModuleHandleW(null());
             let wc = WNDCLASSW {
@@ -1150,7 +1150,7 @@ unsafe fn taskbar_strip(controller: HWND, taskbar: HWND, state: &mut WidgetState
     destroy_strip(controller, state);
     state.strip = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_NOACTIVATE,
-        wide("G435BatteryTaskbarWidget").as_ptr(),
+        wide("GearDotTaskbarWidget").as_ptr(),
         wide("GearDot").as_ptr(),
         WS_CHILD | WS_CLIPSIBLINGS,
         0,

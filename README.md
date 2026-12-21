@@ -90,7 +90,7 @@ To build from source on Windows, install Rust 1.99 or newer, Visual Studio Build
 
 ## 📄 Licence and credits
 
-GearDot is released under the [GNU General Public License v3 or later](LICENSE). Many device readers come from the open-source BatteryHub projects in [Rust](https://github.com/ferloom/Wireless-Device-Battery-Monitor) and [C++](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) and from [HeadsetControl](https://github.com/Sapd/HeadsetControl); GearDot adds its own readers, the device registry, connection detection and the Windows interface. See the [third-party notices](THIRD-PARTY-NOTICES.txt) and [vendored source revisions](vendor/README.md) for the bundled components.
+GearDot is released under the [GNU General Public License v3 or later](LICENSE). Many device readers come from the open-source BatteryHub projects in [Rust](https://github.com/ferloom/Wireless-Device-Battery-Monitor) and [C++](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) and from [HeadsetControl](https://github.com/Sapd/HeadsetControl); GearDot adds its own readers, the device registry, connection detection and the Windows interface. See the [security policy](SECURITY.md), the [code signing policy](CODE_SIGNING.md), the [third-party notices](THIRD-PARTY-NOTICES.txt) and [vendored source revisions](vendor/README.md) for the bundled components.
 
 > [!NOTE]
 > GearDot is an independent project. Device models and manufacturer names are listed for compatibility reference. All trademarks belong to their respective owners.

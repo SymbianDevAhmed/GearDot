@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add **Report this device on GitHub…** to each device card. It opens a device report with the model, connection, version and the device's diagnostic report already filled in.
+- Version the settings file. Before an upgrade changes it, GearDot keeps a copy (`settings-v1-before-upgrade.json`). An unreadable file, or one from a newer GearDot, is also kept aside instead of being overwritten.
+- Move the data folder from `%LOCALAPPDATA%\G435Battery` to `%LOCALAPPDATA%\GearDot` on first start. If the old folder is in use, GearDot keeps using it and retries at the next start.
+- Turn on screen reader support (AccessKit) in the GearDot window.
+- Add headless tests for device cards and settings switches.
+- Add a bug report form, a security policy and a code signing policy.
+
 - Show the time left or the time until full on device cards when battery history is on.
 - Earbuds that report one overall level no longer show empty left, case and right tiles.
 - Fold devices without a battery reading, such as wired keyboards, into a compact list at the bottom of Devices.

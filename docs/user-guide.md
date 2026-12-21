@@ -19,7 +19,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 1. Connect a peripheral by USB, receiver or Bluetooth. Click the notification-area icon to open **Devices**. GearDot scans when connections change. Use the refresh button to scan manually.
 2. Use the **pin** button to keep a device at the top. Use the **pencil** menu to rename it, link another connection, copy its device report, or open battery history when available. With battery history on, a card shows the time left or the time until full, such as "About 6 h left".
 3. Open **Earbuds** for component batteries, Pin, Disconnect and supported noise modes. In Devices, devices without a battery reading, such as wired keyboards, are grouped at the bottom. Right-click the notification-area icon or taskbar strip for Battery details, Settings, Refresh now, Widget and Exit.
-4. For a missing device or incorrect reading, open **Diagnostics** and copy the report. Include the model, connection type and expected reading when [opening a GitHub issue](https://github.com/SymbianDevAhmed/GearDot/issues).
+4. To confirm that a device works, or to report a problem with it, choose **Report this device on GitHub…** in its card menu. GearDot fills in the model, connection, version and diagnostic report. For a missing device or incorrect reading, open **Diagnostics** and copy the report. Include the model, connection type and expected reading when [opening a GitHub issue](https://github.com/SymbianDevAhmed/GearDot/issues).
 
 | Where | Options |
 |---|---|
@@ -62,3 +62,10 @@ See the [device compatibility guide](device-support.md) for models, USB IDs and 
 ### Earbud controls
 
 GearDot implements experimental **Off**, **Transparency** and **Noise cancelling** controls for FreeBuds 6i, FreeBuds Pro 4 and Pro 5. The app updates the selected mode after the device confirms it. The Pro 4 and Pro 5 implementations still need live GearDot verification on Windows. [OpenFreebuds Pro 4 Windows notes](https://github.com/melianmiko/OpenFreebuds/blob/main/docs/devices/HUAWEI_FreeBuds_Pro_4.md) · [HuaweiPods protocol reference](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/DeviceCapabilities.kt)
+
+## Where GearDot keeps its data
+
+Installed copies keep settings, logs and battery history in `%LOCALAPPDATA%\GearDot`. Portable keeps settings in the `data` folder next to `GearDot.exe`. Copies before 1.0.1 used `%LOCALAPPDATA%\G435Battery`; GearDot moves it on first start.
+
+When an update changes the settings format, GearDot first saves the old file as `settings-v1-before-upgrade.json` in the same folder. To go back to an older version, restore that file as `settings.json`.
+

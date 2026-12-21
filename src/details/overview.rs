@@ -604,6 +604,21 @@ impl DetailsCard {
                     },
                 );
             }
+            Some(CardAction::ReportOnGitHub) => {
+                let report = wireless_battery_monitor::diagnostics::report_for_device(
+                    snapshot,
+                    now,
+                    &self.original,
+                    id,
+                )
+                .unwrap_or_default();
+                let url = wireless_battery_monitor::diagnostics::device_report_url(
+                    &card.name,
+                    card.connection,
+                    &report,
+                );
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
             Some(CardAction::Link) => {
                 let candidates = snapshot
                     .recent_connections
