@@ -16,7 +16,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 
 ## Using GearDot
 
-1. On the first start, **Devices** opens with a short tip. Connect a peripheral by USB, receiver or Bluetooth. Click the notification-area icon to open **Devices**. GearDot scans when connections change. Use the refresh button to scan manually.
+1. Opening GearDot shows **Devices**, with a short tip the first time. Connect a peripheral by USB, receiver or Bluetooth. Click the notification-area icon to open **Devices**. GearDot scans when connections change. Use the refresh button to scan manually.
 2. Use the **pin** button to keep a device at the top. Use the **pencil** menu to rename it, hide it, link another connection, copy its device report, or open battery history. A card shows the time left or the time until full, such as "About 6 h left", once GearDot has a few readings. When one device shows up twice, such as a headset on its receiver and on Bluetooth, GearDot asks whether to link the two into one card.
 3. Open **Earbuds** for component batteries, Pin, Disconnect and supported noise modes. In Devices, devices without a battery reading, such as wired keyboards, are grouped at the bottom. Right-click the notification-area icon or the taskbar indicator for Devices, Settings, Refresh now, Taskbar indicator, Mute alerts and Exit.
 4. To confirm that a device works, or to report a problem with it, choose **Report on GitHub…** in its card menu. GearDot fills in the model, connection, version and diagnostic report. For a missing device or incorrect reading, open **Diagnostics** and copy the report. Include the model, connection type and expected reading when [opening a GitHub issue](https://github.com/SymbianDevAhmed/GearDot/issues).

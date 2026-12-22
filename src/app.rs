@@ -1278,15 +1278,6 @@ impl ApplicationHandler<Event> for TrayApp {
             self.refresh_now();
             if std::mem::take(&mut self.show_on_start) {
                 self.open_details(DetailsPage::Devices);
-            } else if !self.settings.welcome_opened {
-                // First start: show the window once, so the new taskbar indicator and
-                // icon are explained instead of appearing unannounced.
-                let mut updated = Settings::load();
-                updated.welcome_opened = true;
-                if updated.save().is_ok() {
-                    self.settings.welcome_opened = true;
-                }
-                self.open_details(DetailsPage::Devices);
             }
         }
     }

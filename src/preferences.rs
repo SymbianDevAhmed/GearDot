@@ -440,9 +440,6 @@ pub struct Settings {
     pub devices_background: Option<String>,
     pub background_opacity: u8,
     pub theme_transparency: std::collections::BTreeMap<VisualTheme, u8>,
-    /// The Devices window has opened once on its own, on the first start.
-    #[serde(default = "already_done")]
-    pub welcome_opened: bool,
     /// The first-start tip on the Devices page was closed.
     #[serde(default = "already_done")]
     pub welcome_dismissed: bool,
@@ -506,7 +503,6 @@ impl Default for Settings {
             devices_background: None,
             background_opacity: 45,
             theme_transparency: Default::default(),
-            welcome_opened: false,
             welcome_dismissed: false,
             not_linked: Default::default(),
         }
@@ -515,14 +511,13 @@ impl Default for Settings {
 
 impl Settings {
     /// Defaults for Restore defaults, keeping what describes this PC and its devices:
-    /// Windows startup, HID calibrations, linked devices and first-start state.
+    /// Windows startup, HID calibrations, linked devices and the closed first-start tip.
     pub fn defaults_keeping_device_data(&self) -> Self {
         Self {
             start_with_windows: self.start_with_windows,
             hid_calibrations: self.hid_calibrations.clone(),
             linked_devices: self.linked_devices.clone(),
             not_linked: self.not_linked.clone(),
-            welcome_opened: self.welcome_opened,
             welcome_dismissed: self.welcome_dismissed,
             ..Self::default()
         }
