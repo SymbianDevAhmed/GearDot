@@ -10,6 +10,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'build.rs'
+      - '.cargo/**'
       - 'assets/**'
       - 'vendor/**'
       - 'installer/**'
@@ -23,6 +24,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'build.rs'
+      - '.cargo/**'
       - 'assets/**'
       - 'vendor/**'
       - 'installer/**'
@@ -107,6 +109,11 @@ jobs:
       - name: Fetch verified HeadsetControl and corresponding source
         if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         run: ./installer/get-headsetcontrol.ps1
+      - name: Check that no separate runtime is needed
+        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
+        run: >-
+          ./installer/check-runtime.ps1 -Path
+          target/release/wireless-battery-monitor.exe,target/release/diagnostic.exe,target/release/GearDot-DeviceProbe.exe,target/release/HeadsetControl.exe
       - name: Verify the Windows monitor stays running
         if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         run: |
