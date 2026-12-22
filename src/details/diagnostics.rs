@@ -38,8 +38,8 @@ impl DetailsCard {
                     true,
                 ),
                 (
-                    "Open logs",
-                    "Open the folder that holds GearDot logs.",
+                    "Open folder",
+                    "Open the folder that holds GearDot logs and backups.",
                     true,
                 ),
             ],

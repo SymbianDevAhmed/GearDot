@@ -48,12 +48,6 @@ impl DetailsCard {
                             );
                             setting_check(
                                 ui,
-                                &mut options.system_usage,
-                                "CPU, GPU and RAM",
-                                "Show system usage next to the battery levels.",
-                            );
-                            setting_check(
-                                ui,
                                 &mut options.connection_icons,
                                 "Connection icons",
                                 "Show how each device is connected: USB, Bluetooth or receiver.",

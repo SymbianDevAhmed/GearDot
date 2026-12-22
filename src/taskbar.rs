@@ -979,7 +979,7 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
     if menu.is_null() {
         return None;
     }
-    AppendMenuW(menu, MF_STRING, 1, wide("Battery details").as_ptr());
+    AppendMenuW(menu, MF_STRING, 1, wide("Devices").as_ptr());
     AppendMenuW(menu, MF_STRING, 4, wide("Settings").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, wide("Refresh now").as_ptr());
     if !edge {
@@ -999,15 +999,21 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
                 widget,
                 flags(options.connection_icons),
                 14,
-                wide("Show connection icons").as_ptr(),
+                wide("Connection icons").as_ptr(),
             );
             AppendMenuW(
                 widget,
                 flags(options.taskbar_background),
                 15,
-                wide("Show battery background").as_ptr(),
+                wide("Background").as_ptr(),
             );
-            if AppendMenuW(menu, MF_POPUP, widget as usize, wide("Widget").as_ptr()) == 0 {
+            if AppendMenuW(
+                menu,
+                MF_POPUP,
+                widget as usize,
+                wide("Taskbar indicator").as_ptr(),
+            ) == 0
+            {
                 DestroyMenu(widget);
             }
         }

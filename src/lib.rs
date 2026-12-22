@@ -29,3 +29,5 @@ pub mod hid_calibration;
 pub mod edge_motion;
 
 pub mod update;
+
+pub mod device_links;

@@ -367,11 +367,16 @@ impl MadRVariant {
 
 /// Version of the settings file this build writes. Raise it, and add a step to
 /// `Settings::migrate`, whenever a saved field is renamed, removed or reinterpreted.
-pub const SETTINGS_VERSION: u32 = 2;
+pub const SETTINGS_VERSION: u32 = 3;
 
 /// Files written before versioning carry no number and are version 1.
 fn legacy_settings_version() -> u32 {
     1
+}
+
+/// For flags added later: a file that already exists belongs to someone who has used GearDot.
+fn already_done() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -435,6 +440,14 @@ pub struct Settings {
     pub devices_background: Option<String>,
     pub background_opacity: u8,
     pub theme_transparency: std::collections::BTreeMap<VisualTheme, u8>,
+    /// The Devices window has opened once on its own, on the first start.
+    #[serde(default = "already_done")]
+    pub welcome_opened: bool,
+    /// The first-start tip on the Devices page was closed.
+    #[serde(default = "already_done")]
+    pub welcome_dismissed: bool,
+    /// Pairs of device ids (see `device_links::pair_key`) the user said are not one device.
+    pub not_linked: std::collections::BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -474,7 +487,9 @@ impl Default for Settings {
             notification_sound: true,
             battery_alerts_muted: false,
             taskbar_widget: true,
-            edge_widget: true,
+            // The slider opens when the pointer reaches the screen edge, which surprises
+            // people who did not ask for it; it is one switch away in Settings.
+            edge_widget: false,
             connection_alerts: false,
             tray_device: None,
             edge_side: EdgeSide::Right,
@@ -485,17 +500,46 @@ impl Default for Settings {
             detected_profiles: Default::default(),
             linked_devices: Default::default(),
             hid_calibrations: Default::default(),
-            battery_history: false,
+            // Needed for the time left on device cards; readings stay on this PC.
+            battery_history: true,
             device_placements: Default::default(),
             devices_background: None,
             background_opacity: 45,
             theme_transparency: Default::default(),
+            welcome_opened: false,
+            welcome_dismissed: false,
+            not_linked: Default::default(),
         }
     }
 }
 
 impl Settings {
+    /// Defaults for Restore defaults, keeping what describes this PC and its devices:
+    /// Windows startup, HID calibrations, linked devices and first-start state.
+    pub fn defaults_keeping_device_data(&self) -> Self {
+        Self {
+            start_with_windows: self.start_with_windows,
+            hid_calibrations: self.hid_calibrations.clone(),
+            linked_devices: self.linked_devices.clone(),
+            not_linked: self.not_linked.clone(),
+            welcome_opened: self.welcome_opened,
+            welcome_dismissed: self.welcome_dismissed,
+            ..Self::default()
+        }
+    }
+
     pub fn validated(mut self) -> Self {
+        // CPU, GPU and RAM readings were removed in 1.0.1; old files may still turn them on.
+        self.show_system_usage = false;
+        self.taskbar_system_usage = false;
+        for display in self.display_settings.values_mut() {
+            display.system_usage = false;
+        }
+        let mut kept = 0;
+        self.not_linked.retain(|key| {
+            kept += 1;
+            key.len() <= 130 && kept <= 32
+        });
         self.low_threshold = self.low_threshold.clamp(5, 50);
         self.refresh_seconds = self.refresh_seconds.clamp(15, 300);
         self.widget_scale = self.widget_scale.clamp(80, 130);
@@ -783,6 +827,29 @@ impl Settings {
     /// Brings settings saved by an older GearDot up to `SETTINGS_VERSION`.
     fn migrate(&mut self) {
         // Version 1 → 2: the format is unchanged; the file only gains its version number.
+        if self.settings_version < 3 {
+            // Version 3 simplified Settings. Hidden timing values go back to defaults
+            // (only the hover delay is still adjustable), battery history is on so the
+            // time left shows on cards, and a device hidden only from Devices is now
+            // hidden everywhere, because hiding is one switch.
+            self.edge_timing = crate::edge_motion::EdgeTiming {
+                hover_ms: self.edge_timing.hover_ms,
+                ..Default::default()
+            };
+            self.battery_history = true;
+            let hidden: Vec<String> = self
+                .device_placements
+                .iter()
+                .filter(|(_, placement)| !placement.devices)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in hidden {
+                if let Some(placement) = self.device_placements.get_mut(&id) {
+                    placement.devices = true;
+                }
+                self.set_profile_visible(&id, false);
+            }
+        }
         self.settings_version = SETTINGS_VERSION;
     }
 
@@ -835,8 +902,10 @@ impl Settings {
             self.default_profile()
         }
     }
-    pub fn poll_seconds(&self, kind: DeviceKind) -> u64 {
-        self.profile(kind).refresh_seconds
+    /// Every device is read at the one refresh interval; the per-device interval was
+    /// removed in 1.0.1 and an old value is ignored.
+    pub fn poll_seconds(&self, _kind: DeviceKind) -> u64 {
+        self.refresh_seconds
     }
     pub fn reconnect_seconds(&self) -> u64 {
         4
@@ -2281,7 +2350,7 @@ mod tests {
     }
 
     #[test]
-    fn per_device_profiles_keep_their_refresh_intervals() {
+    fn per_device_alerts_stay_but_every_device_uses_one_refresh_interval() {
         let s = Settings {
             animate_charging: true,
             connection_icons: false,
@@ -2301,7 +2370,8 @@ mod tests {
         .validated();
         assert_eq!(s.profile(DeviceKind::Headset).low_threshold, 35);
         assert_eq!(s.profile(DeviceKind::Mouse).low_threshold, 20);
-        assert_eq!(s.poll_seconds(DeviceKind::Headset), 30);
+        // The old per-device interval (30 s) is ignored in favour of the global one.
+        assert_eq!(s.poll_seconds(DeviceKind::Headset), s.refresh_seconds);
         assert_eq!(s.reconnect_seconds(), 4);
         assert_eq!(s.charge_seconds(), 15);
         assert!(s.widget_options().animate);
@@ -2543,6 +2613,57 @@ mod connection_identity_tests {
         );
         settings.taskbar_widget = false;
         assert!(!display.taskbar_options(settings.widget_options()).taskbar);
+    }
+
+    #[test]
+    fn version_two_files_move_to_the_simpler_settings() {
+        let mut old: Settings = serde_json::from_str(
+            r#"{"settings_version":2,"battery_history":false,
+                "edge_timing":{"slide_ms":400,"fill_ms":2000,"hover_ms":250,"hide_ms":900,
+                               "replay_fill":true,"detail_ms":300,"detail_delay_ms":200},
+                "device_placements":{"hid-1234":{"devices":false}},
+                "taskbar_system_metrics_enabled":true}"#,
+        )
+        .unwrap();
+        assert!(
+            old.welcome_opened && old.welcome_dismissed,
+            "existing users skip the welcome"
+        );
+        old.migrate();
+        let old = old.validated();
+        assert_eq!(old.settings_version, SETTINGS_VERSION);
+        assert!(old.battery_history);
+        assert_eq!(old.edge_timing.hover_ms, 250);
+        assert_eq!(
+            old.edge_timing.slide_ms,
+            crate::edge_motion::EdgeTiming::default().slide_ms
+        );
+        assert!(!old.profile_visible("hid-1234"));
+        assert!(old.placement("hid-1234").devices);
+        assert!(!old.taskbar_system_usage);
+    }
+
+    #[test]
+    fn new_installs_start_simple_and_restore_defaults_keeps_device_data() {
+        let fresh = Settings::default();
+        assert!(fresh.battery_history && !fresh.edge_widget);
+        assert!(!fresh.welcome_opened && !fresh.welcome_dismissed);
+
+        let mut used = Settings {
+            start_with_windows: true,
+            welcome_opened: true,
+            welcome_dismissed: true,
+            low_threshold: 40,
+            ..Settings::default()
+        };
+        used.link_devices("hid-1", "bt-1");
+        used.not_linked
+            .insert(crate::device_links::pair_key("hid-2", "bt-2"));
+        let reset = used.defaults_keeping_device_data();
+        assert_eq!(reset.low_threshold, 20);
+        assert!(reset.start_with_windows && reset.welcome_dismissed);
+        assert_eq!(reset.linked_devices, used.linked_devices);
+        assert_eq!(reset.not_linked, used.not_linked);
     }
 
     #[test]

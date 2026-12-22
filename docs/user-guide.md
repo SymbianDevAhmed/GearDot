@@ -16,27 +16,27 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 
 ## Using GearDot
 
-1. Connect a peripheral by USB, receiver or Bluetooth. Click the notification-area icon to open **Devices**. GearDot scans when connections change. Use the refresh button to scan manually.
-2. Use the **pin** button to keep a device at the top. Use the **pencil** menu to rename it, link another connection, copy its device report, or open battery history when available. With battery history on, a card shows the time left or the time until full, such as "About 6 h left".
-3. Open **Earbuds** for component batteries, Pin, Disconnect and supported noise modes. In Devices, devices without a battery reading, such as wired keyboards, are grouped at the bottom. Right-click the notification-area icon or taskbar strip for Battery details, Settings, Refresh now, Widget and Exit.
+1. On the first start, **Devices** opens with a short tip. Connect a peripheral by USB, receiver or Bluetooth. Click the notification-area icon to open **Devices**. GearDot scans when connections change. Use the refresh button to scan manually.
+2. Use the **pin** button to keep a device at the top. Use the **pencil** menu to rename it, hide it, link another connection, copy its device report, or open battery history. A card shows the time left or the time until full, such as "About 6 h left", once GearDot has a few readings. When one device shows up twice, such as a headset on its receiver and on Bluetooth, GearDot asks whether to link the two into one card.
+3. Open **Earbuds** for component batteries, Pin, Disconnect and supported noise modes. In Devices, devices without a battery reading, such as wired keyboards, are grouped at the bottom. Right-click the notification-area icon or the taskbar indicator for Devices, Settings, Refresh now, Taskbar indicator, Mute alerts and Exit.
 4. To confirm that a device works, or to report a problem with it, choose **Report on GitHub…** in its card menu. GearDot fills in the model, connection, version and diagnostic report. For a missing device or incorrect reading, open **Diagnostics** and copy the report. Include the model, connection type and expected reading when [opening a GitHub issue](https://github.com/SymbianDevAhmed/GearDot/issues).
 
 | Where | Options |
 |---|---|
-| **Settings → Appearance** | Theme, transparency, Devices background, compact cards, reduced motion, last-known battery and optional system readings in Devices. |
-| **Settings → General** | Refresh interval from 15 to 300 seconds, battery history (up to seven days, needed for the time left on cards), and Start with Windows in installed packages. |
+| **Settings → Appearance** | Theme, transparency, Devices background, compact cards, reduced motion and last-known battery. |
+| **Settings → General** | Refresh interval from 15 to 300 seconds, battery history (on by default; up to seven days on this PC, needed for the time left on cards), and Start with Windows in installed packages. |
 | **Settings, in general** | Point at the ⓘ beside a setting to see what it does. |
 | **Settings → Display settings** | Separate taskbar and slider settings for each display. |
 | **Right-click menu → Mute alerts** | Pause alerts for 1 hour or until GearDot exits, and resume them. Right-click the GearDot icon next to the clock (it may be under the ^ arrow), the taskbar indicator or the screen-edge slider. |
-| **Settings → Device profiles** | Rename, pin, hide, or choose widget visibility. Configure per-device alerts and custom polling for compatible built-in readers. |
-| **Settings → Taskbar indicator** | Layout, size, placement, background, connection icons, one icon per device type (the lowest level shows; hover to see each device), system readings, charging animation and tray battery selection. |
-| **Settings → Screen-edge slider** | Display, edge, size, position, accent, charging animation, hover delay and detail animation timing. |
+| **Settings → Device profiles** | Taskbar and slider visibility, icon, colour, MAD R model and per-device alerts. A hidden device shows **Show device** here to bring it back. |
+| **Settings → Taskbar indicator** | Layout, size, placement, background, connection icons, one icon per device type (the lowest level shows; hover to see each device), charging animation and tray battery selection. |
+| **Settings → Screen-edge slider** | Off by default. Display, edge, size, position, accent, charging animation and hover delay. |
 | **Settings → Notifications** | Low-battery threshold, notification types, sounds and a test notification. |
-| **Diagnostics** | Rescan, copy a report and open logs. One list shows every detected device with its connection, level and where the level comes from (the device, an estimate, Windows, XInput or HID). HID battery calibration is folded under it: capture reference percentages at least five points apart, and GearDot saves the mapping if both point to one matching HID field. |
-| **Settings → Settings backup** | **Backup** saves your settings and shows when the last backup was made. **Restore…** opens any GearDot backup, from this PC or another one, as unsaved changes to review before **Save settings**. Backups hold settings, not battery history. |
+| **Diagnostics** | Rescan, copy a report and open the logs folder. One list shows every detected device with its connection, level and where the level comes from (the device, an estimate, Windows, XInput or HID). HID battery calibration is folded under it: capture reference percentages at least five points apart, and GearDot saves the mapping if both point to one matching HID field. |
+| **Settings → Settings backup** | **Backup** saves your settings and shows when the last backup was made. **Restore…** applies any GearDot backup, from this PC or another one. Backups hold settings, not battery history. |
 | **About → Updates** | GearDot checks GitHub for a newer release once a day and shows one notification per new version. Turn off **Check automatically** to stop the check, or use **Check now**. |
 
-Use **Save settings** to apply changes in Settings. **Restore defaults** loads the defaults for review. GearDot prompts you to save or discard pending changes when leaving Settings.
+Settings save as soon as you change them. **Restore defaults** asks first, and keeps Start with Windows, HID calibrations and linked devices.
 
 ## Supported devices
 

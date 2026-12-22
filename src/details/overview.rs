@@ -368,23 +368,8 @@ impl DetailsCard {
         };
         let now = unix_now();
         let cards = self.visible_cards(palette, &snapshot, now);
-        if self.original.show_system_usage && !self.demo {
-            let stats = self.system_usage.sample(Instant::now());
-            section_card(ui, "System usage", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (label, usage) in ["CPU", "GPU engines", "RAM"].into_iter().zip(stats) {
-                        ui.label(usage.map_or_else(
-                            || format!("{label} · —"),
-                            |load| format!("{label} · {load}%"),
-                        ));
-                    }
-                });
-            });
-            ui.add_space(8.0);
-            ui.ctx().request_repaint_after(Duration::from_secs(2));
-        } else {
-            self.system_usage = Default::default();
-        }
+        self.welcome_tip(ui, palette);
+        self.link_suggestion(ui, &cards);
         if cards.is_empty() {
             let scanning = !snapshot.monitor_session.is_empty()
                 && (snapshot.bluetooth_checked_at == 0 || snapshot.inputs_checked_at == 0);
@@ -576,6 +561,24 @@ impl DetailsCard {
         }
         match row.inner {
             Some(CardAction::SetPinned(pinned)) => self.set_pin(id, pinned, ui.ctx()),
+            Some(CardAction::Hide) => {
+                let mut updated = Settings::load();
+                updated.set_profile_visible(id, false);
+                self.messages[self.page as usize] = Some(match updated.save() {
+                    Ok(()) => {
+                        self.original.set_profile_visible(id, false);
+                        self.settings.set_profile_visible(id, false);
+                        (
+                            true,
+                            format!(
+                                "{} is hidden. Show it again from Settings → Device profiles.",
+                                card.name
+                            ),
+                        )
+                    }
+                    Err(error) => (false, format!("Could not hide the device: {error}")),
+                });
+            }
             Some(CardAction::Rename) => {
                 let primary = self.original.linked_profile(id);
                 let target = DeviceKind::ALL
@@ -665,6 +668,101 @@ impl DetailsCard {
         let (_, history) = self.forecast_history.as_ref()?;
         let id = self.original.linked_profile(card.profile.id());
         crate::history::forecast_label(history.device(id), now)
+    }
+
+    /// Shown once, on the first start, until the user closes it.
+    fn welcome_tip(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        if self.demo || self.original.welcome_dismissed {
+            return;
+        }
+        section_card(ui, "Welcome to GearDot", |ui| {
+            ui.label(
+                egui::RichText::new(
+                    "Battery levels show here and on your taskbar. Right-click the taskbar \
+                     indicator, or the GearDot icon next to the clock, for quick options.",
+                )
+                .color(colour(palette.muted)),
+            );
+            if button_row(ui, [("Got it", "Hide this tip.", true)]).is_some() {
+                // Saved by the automatic settings save.
+                self.settings.welcome_dismissed = true;
+            }
+        });
+        ui.add_space(8.0);
+    }
+
+    /// One physical device seen on two connections (say, a headset on its receiver and on
+    /// Bluetooth) shows as two cards; offer to link them into one.
+    fn link_suggestion(&mut self, ui: &mut egui::Ui, cards: &[DeviceCard]) {
+        use wireless_battery_monitor::device_links::{pair_key, same_model};
+        if self.demo {
+            return;
+        }
+        let known = |card: &DeviceCard| {
+            card.connection != Connection::Unknown && !self.original.is_linked(card.profile.id())
+        };
+        let pair = cards.iter().enumerate().find_map(|(index, left)| {
+            cards[index + 1..]
+                .iter()
+                .find(|right| {
+                    known(left)
+                        && known(right)
+                        && left.connection != right.connection
+                        && same_model(&left.name, &right.name)
+                        && !self
+                            .original
+                            .not_linked
+                            .contains(&pair_key(left.profile.id(), right.profile.id()))
+                })
+                .map(|right| (left, right))
+        });
+        let Some((left, right)) = pair else {
+            return;
+        };
+        // The card with a battery level leads, so the linked card keeps a reading.
+        let (primary, secondary) = if left.level.is_none() && right.level.is_some() {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let (primary_id, secondary_id) = (
+            primary.profile.id().to_owned(),
+            secondary.profile.id().to_owned(),
+        );
+        let message = format!(
+            "{} ({}) and {} ({}) look like one device. Link them to see one card.",
+            primary.name,
+            primary.connection.label(),
+            secondary.name,
+            secondary.connection.label()
+        );
+        let mut choice = None;
+        section_card(ui, "Same device?", |ui| {
+            ui.label(message);
+            choice = button_row(
+                ui,
+                [
+                    ("Link", "Show both connections as one device.", true),
+                    ("Not the same", "Keep them apart and stop asking.", true),
+                ],
+            );
+        });
+        ui.add_space(8.0);
+        match choice {
+            Some(0) => {
+                let mut updated = self.original.clone();
+                if updated.link_devices(&primary_id, &secondary_id) {
+                    self.save_links(updated);
+                }
+            }
+            Some(_) => {
+                // Saved by the automatic settings save.
+                self.settings
+                    .not_linked
+                    .insert(pair_key(&primary_id, &secondary_id));
+            }
+            None => {}
+        }
     }
 
     pub(super) fn save_links(&mut self, updated: Settings) {

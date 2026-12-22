@@ -155,22 +155,17 @@ impl WidgetMenu {
                 CheckMenuItem::new(mode.label(), true, mode == settings.taskbar_mode, None)
             }),
             connections: CheckMenuItem::new(
-                "Show connection icons",
+                "Connection icons",
                 true,
                 settings.connection_icons,
                 None,
             ),
-            background: CheckMenuItem::new(
-                "Show battery background",
-                true,
-                settings.taskbar_background,
-                None,
-            ),
+            background: CheckMenuItem::new("Background", true, settings.taskbar_background, None),
         }
     }
 
     fn submenu(&self) -> Result<Submenu, tray_icon::menu::Error> {
-        let submenu = Submenu::new("Widget", true);
+        let submenu = Submenu::new("Taskbar indicator", true);
         for item in &self.modes {
             submenu.append(item)?;
         }
@@ -259,7 +254,7 @@ impl TrayApp {
             fallback_icons: BTreeMap::new(),
             history: crate::history::DeviceHistory::load(unix_now()),
             refresh: MenuItem::new("Refresh now", true, None),
-            details: MenuItem::new("Battery details", true, None),
+            details: MenuItem::new("Devices", true, None),
             settings_item: MenuItem::new("Settings", true, None),
             widget_menu: WidgetMenu::new(&settings),
             mute_menu: MuteMenu::new(
@@ -1282,6 +1277,15 @@ impl ApplicationHandler<Event> for TrayApp {
             }
             self.refresh_now();
             if std::mem::take(&mut self.show_on_start) {
+                self.open_details(DetailsPage::Devices);
+            } else if !self.settings.welcome_opened {
+                // First start: show the window once, so the new taskbar indicator and
+                // icon are explained instead of appearing unannounced.
+                let mut updated = Settings::load();
+                updated.welcome_opened = true;
+                if updated.save().is_ok() {
+                    self.settings.welcome_opened = true;
+                }
                 self.open_details(DetailsPage::Devices);
             }
         }

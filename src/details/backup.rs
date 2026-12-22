@@ -60,13 +60,11 @@ impl DetailsCard {
                 // Starting with Windows belongs to this PC, not to the backup.
                 restored.start_with_windows = self.settings.start_with_windows;
                 if restored == self.original {
-                    Some((true, "This backup matches your saved settings.".into()))
+                    Some((true, "This backup matches your settings.".into()))
                 } else {
+                    // Saved by the automatic save on this frame.
                     self.settings = restored;
-                    Some((
-                        true,
-                        "Backup loaded. Review the changes, then select Save settings.".into(),
-                    ))
+                    Some((true, "Backup restored.".into()))
                 }
             }
             Err(_) => Some((false, "This file is not a GearDot settings backup.".into())),

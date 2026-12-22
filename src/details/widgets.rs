@@ -774,6 +774,7 @@ pub(super) enum CardAction {
     Link,
     Unlink,
     History,
+    Hide,
 }
 
 pub(super) fn paint_pencil(ui: &egui::Ui, response: &egui::Response) {
@@ -1043,6 +1044,16 @@ pub(super) fn draw_device_card(
                                                 && ui.button("Battery history").clicked()
                                             {
                                                 action = Some(CardAction::History);
+                                                ui.close_menu();
+                                            }
+                                            if ui
+                                                .button("Hide device")
+                                                .on_hover_text(
+                                                    "Hide it from Devices, the taskbar and the slider. Show it again from Settings → Device profiles.",
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(CardAction::Hide);
                                                 ui.close_menu();
                                             }
                                         },
