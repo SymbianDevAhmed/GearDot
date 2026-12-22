@@ -893,7 +893,7 @@ impl DetailsCard {
                     )
                     .on_disabled_hover_text("Reduce motion is on under Appearance.");
                 });
-                // The other timings were removed in 1.0.1; their defaults suit almost everyone.
+                // The other timings were removed in 1.1.0; their defaults suit almost everyone.
                 setting_slider(
                     ui,
                     "Hover delay",

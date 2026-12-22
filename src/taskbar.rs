@@ -91,7 +91,6 @@ pub struct WidgetReading {
     pub glyph: crate::icon::DeviceGlyph,
     pub glyph_accent: Option<wireless_battery_monitor::preferences::Accent>,
     pub level: u8,
-    pub metric: Option<&'static str>,
     pub unavailable: bool,
     pub charging: bool,
     pub full: bool,
@@ -224,7 +223,6 @@ pub fn widget_readings(
             estimated: battery.is_some_and(|reading| reading.estimated),
             pinned: false,
             glyph_accent: None,
-            metric: None,
             order: None,
             group: Vec::new(),
             checked_at: battery.map_or(0, |reading| reading.checked_at),
@@ -351,7 +349,7 @@ fn group_title(glyph: crate::icon::DeviceGlyph) -> &'static str {
 /// Combines devices of one type into one taskbar icon. The icon shows the lowest current level,
 /// so a low device is never hidden, and hovering lists every device in the group.
 fn group_by_type(readings: Vec<WidgetReading>) -> Vec<WidgetReading> {
-    let groupable = |reading: &WidgetReading| !reading.id.is_empty() && reading.metric.is_none();
+    let groupable = |reading: &WidgetReading| !reading.id.is_empty();
     let mut out: Vec<WidgetReading> = Vec::new();
     for reading in readings {
         let existing = groupable(&reading)
@@ -577,27 +575,6 @@ pub fn displays() -> Vec<Display> {
     }
     list.sort_by_key(|display| (!display.primary, display.name.clone()));
     list
-}
-
-pub fn with_system_usage(
-    mut devices: Vec<WidgetReading>,
-    values: [Option<u8>; 3],
-) -> Vec<WidgetReading> {
-    devices.extend(
-        ["CPU", "GPU", "RAM"]
-            .into_iter()
-            .zip(values)
-            .map(|(name, level)| WidgetReading {
-                id: format!("system-{name}"),
-                name: name.into(),
-                metric: Some(name),
-                detail: level.map_or_else(|| "Unavailable".into(), |v| format!("{v}% usage")),
-                unavailable: level.is_none(),
-                level: level.unwrap_or_default(),
-                ..Default::default()
-            }),
-    );
-    devices
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -1610,7 +1587,7 @@ fn update_hover(
         "" | "Unknown" => "Connected",
         value => value,
     };
-    let mut status = if reading.metric.is_some() || reading.stale {
+    let mut status = if reading.stale {
         reading.detail.clone()
     } else if reading.low() {
         format!("{value} · Low battery")
@@ -1795,31 +1772,6 @@ unsafe fn render_bitmap<T>(
         } else {
             (origin + s(2), (height - s(17)) / 2)
         };
-        if let Some(metric) = reading.metric {
-            let mid = height / 2;
-            let value = if reading.unavailable {
-                "—".to_owned()
-            } else {
-                format!("{}%", reading.level)
-            };
-            for (label, y0, y1) in [(metric, 0, mid), (value.as_str(), mid, height)] {
-                let text = wide(label);
-                let mut rect = RECT {
-                    left: origin,
-                    top: y0,
-                    right: origin + cell,
-                    bottom: y1,
-                };
-                DrawTextW(
-                    dc,
-                    text.as_ptr(),
-                    (text.len() - 1) as i32,
-                    &mut rect,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-            }
-            continue;
-        }
         let glyph_size = |unit| if edge { s(unit * 4 / 5) } else { s(unit) };
         if !layout.rings {
             if reading.id.is_empty() && reading.unavailable {
@@ -1950,10 +1902,6 @@ unsafe fn render_bitmap<T>(
             } else {
                 0
             };
-            if reading.metric.is_some() {
-                *pixel = taskbar_hit_pixel(blend_pixel(plate, palette.text, coverage));
-                continue;
-            }
             let label_start = px((21 * i32::from(layout.scale) + 50) / 100, layout.dpi);
             if layout.rings {
                 let dx = (x % cell) as f32 + 0.5 - cell as f32 / 2.0;

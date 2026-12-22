@@ -37,25 +37,25 @@ Connect a compatible device, then click the **GearDot icon** in the Windows noti
 
 | Devices | Earbuds |
 |:---:|:---:|
-| <img src="docs/images/geardot-connected-devices.png" width="360" alt="GearDot Devices with a VXE mouse, Logitech G435 and Akko keyboard"> | <img src="docs/images/geardot-earbuds.png" width="360" alt="GearDot Earbuds showing separate Huawei left, case and right levels and a Soundcore overall battery"> |
+| <img src="docs/images/geardot-connected-devices.png" width="360" alt="GearDot Devices with VXE MAD R and HUAWEI MOUSE CD23 mice, a Logitech G435 headset and Soundcore and Huawei earbuds"> | <img src="docs/images/geardot-earbuds.png" width="360" alt="GearDot Earbuds showing a Soundcore overall battery and separate Huawei left, case and right levels"> |
 | Connected peripherals and their battery readings. | Separate component readings and an overall battery fallback. |
 
-| Taskbar indicator | Charging marker |
-|:---:|:---:|
-| <img src="docs/images/geardot-taskbar.png" alt="GearDot taskbar with headset and earbud battery percentages"> | <img src="docs/images/geardot-charging.png" alt="GearDot taskbar battery percentage with a bright blue charging bolt"> |
+| Taskbar indicator | Charging marker | One icon per type |
+|:---:|:---:|:---:|
+| <img src="docs/images/geardot-taskbar.png" alt="GearDot taskbar icons for earbuds at 90%, a headset at about 94% and a mouse at 65%"> | <img src="docs/images/geardot-charging.png" alt="GearDot taskbar battery percentage with a charging bolt"> | <img src="docs/images/geardot-taskbar-hover.png" width="200" alt="Pointing at the earbuds icon lists four earbuds with their levels"> |
 
-Screenshots are from GearDot development builds. Available readings and controls vary with the connected hardware.
+Screenshots are from GearDot 1.1.0. Available readings and controls vary with the connected hardware.
 
 ---
 
 ## ✨ Features
 
 - **Devices and earbuds.** View battery and connection status, pin devices and see separate left, right and case levels when reported.
-- **Taskbar and edge slider.** Keep battery readings visible with taskbar widgets or an edge slider. Configure each display independently.
-- **Alerts and history.** Set battery alerts and optionally record up to seven days of battery history locally.
-- **Profiles and diagnostics.** Rename and organise devices, link alternate connections, export a diagnostic report and calibrate battery readings for compatible devices.
+- **Taskbar and edge slider.** Keep battery readings visible on the taskbar, with one icon per device type, or in an optional slider at the screen edge. Configure each display independently.
+- **Time left and alerts.** See the time left or the time until full on each card, get low-battery alerts, and mute them for an hour from the right-click menu. Battery history stays on your PC.
+- **Profiles and diagnostics.** Rename, pin and hide devices, link one device's two connections, report a device on GitHub in one click, and calibrate readings for compatible devices.
 
-**First use:** Open **Devices** from the notification-area icon. Pin a peripheral to keep it at the top, or open **Earbuds** to see which battery readings your model reports. Use **Settings** to change the tray and edge displays and select **Save settings** to apply your changes.
+**First use:** Open **Devices** from the GearDot icon near the clock. Pin a peripheral to keep it at the top, or open **Earbuds** for left, right and case levels. Right-click the icon or the taskbar indicator for quick options such as **Mute alerts**. Settings save as soon as you change them; point at an ⓘ to see what a setting does.
 
 If a device is missing or its reading looks wrong, rescan in **Diagnostics**, then copy the report with the device model and connection type. The [user guide](docs/user-guide.md) covers settings, calibration, backups and troubleshooting.
 

@@ -101,8 +101,6 @@ pub struct DisplaySettings {
     pub taskbar_mode: TaskbarMode,
     pub connection_icons: bool,
     pub background: bool,
-    #[serde(rename = "system_metrics_enabled")]
-    pub system_usage: bool,
     pub edge: bool,
     pub edge_scale: u16,
     pub edge_side: EdgeSide,
@@ -118,7 +116,6 @@ impl Default for DisplaySettings {
             taskbar_mode: TaskbarMode::Adaptive,
             connection_icons: true,
             background: false,
-            system_usage: false,
             edge: false,
             edge_scale: 100,
             edge_side: EdgeSide::Right,
@@ -136,7 +133,6 @@ impl DisplaySettings {
             taskbar_mode: self.taskbar_mode,
             connection_icons: self.connection_icons,
             taskbar_background: self.background,
-            system_usage: self.system_usage,
             ..base
         }
     }
@@ -162,7 +158,6 @@ pub struct WidgetOptions {
     pub connection_icons: bool,
     pub taskbar_background: bool,
     pub taskbar_mode: TaskbarMode,
-    pub system_usage: bool,
     pub monitor_slot: u8,
     pub offset: u16,
     pub taskbar: bool,
@@ -398,14 +393,10 @@ pub struct Settings {
     pub reduce_motion: bool,
     pub compact_device_cards: bool,
     pub show_last_battery: bool,
-    pub show_system_usage: bool,
     /// Look for a newer GearDot release once a day.
     pub check_for_updates: bool,
     /// Show one taskbar icon per device type, listing the devices on hover.
     pub taskbar_group_by_type: bool,
-    // Older settings could contain true from the previous on-by-default setting.
-    #[serde(rename = "taskbar_system_metrics_enabled")]
-    pub taskbar_system_usage: bool,
     pub independent_displays: bool,
     pub display_settings: std::collections::BTreeMap<String, DisplaySettings>,
     pub controller_vibration: bool,
@@ -464,10 +455,8 @@ impl Default for Settings {
             reduce_motion: false,
             compact_device_cards: false,
             show_last_battery: false,
-            show_system_usage: false,
             check_for_updates: true,
             taskbar_group_by_type: true,
-            taskbar_system_usage: false,
             independent_displays: false,
             display_settings: Default::default(),
             controller_vibration: false,
@@ -524,12 +513,6 @@ impl Settings {
     }
 
     pub fn validated(mut self) -> Self {
-        // CPU, GPU and RAM readings were removed in 1.0.1; old files may still turn them on.
-        self.show_system_usage = false;
-        self.taskbar_system_usage = false;
-        for display in self.display_settings.values_mut() {
-            display.system_usage = false;
-        }
         let mut kept = 0;
         self.not_linked.retain(|key| {
             kept += 1;
@@ -898,7 +881,7 @@ impl Settings {
         }
     }
     /// Every device is read at the one refresh interval; the per-device interval was
-    /// removed in 1.0.1 and an old value is ignored.
+    /// removed in 1.1.0 and an old value is ignored.
     pub fn poll_seconds(&self, _kind: DeviceKind) -> u64 {
         self.refresh_seconds
     }
@@ -921,7 +904,6 @@ impl Settings {
                 taskbar_mode: self.taskbar_mode,
                 connection_icons: self.connection_icons,
                 background: self.taskbar_background,
-                system_usage: self.taskbar_system_usage,
                 edge: true,
                 edge_scale: slider.scale,
                 edge_side: self.edge_side,
@@ -958,7 +940,6 @@ impl Settings {
             connection_icons: self.connection_icons,
             taskbar_background: self.taskbar_background,
             taskbar_mode: self.taskbar_mode,
-            system_usage: self.taskbar_system_usage,
             monitor_slot: self.monitor_slot,
             offset: self.widget_offset,
             taskbar: self.taskbar_widget,
@@ -2556,30 +2537,19 @@ mod connection_identity_tests {
     }
 
     #[test]
-    fn taskbar_system_metrics_require_an_explicit_choice() {
+    fn removed_cpu_gpu_and_ram_options_in_old_files_are_ignored() {
+        // CPU, GPU and RAM readings were removed in 1.1.0; files that still name them load.
         let legacy: Settings = serde_json::from_str(r#"{
-            "taskbar_system_usage": true,
-            "display_settings": {"display-1234567890abcdef": {"system_usage": true, "taskbar": true}}
+            "show_system_usage": true,
+            "taskbar_system_metrics_enabled": true,
+            "display_settings": {"display-1234567890abcdef": {"system_metrics_enabled": true, "taskbar": true}}
         }"#).unwrap();
-        assert!(!legacy.taskbar_system_usage);
         let display = legacy.display_settings_for("display-1234567890abcdef", true);
         assert!(display.taskbar);
-        assert!(!display.system_usage);
-
-        let mut selected = legacy;
-        selected.taskbar_system_usage = true;
-        selected
-            .display_settings
-            .get_mut("display-1234567890abcdef")
-            .unwrap()
-            .system_usage = true;
-        let restored: Settings =
-            serde_json::from_str(&serde_json::to_string(&selected).unwrap()).unwrap();
-        assert!(restored.taskbar_system_usage);
+        let saved = serde_json::to_string(&legacy).unwrap();
         assert!(
-            restored
-                .display_settings_for("display-1234567890abcdef", true)
-                .system_usage
+            !saved.contains("system"),
+            "nothing about system usage is written back"
         );
     }
 
@@ -2589,7 +2559,6 @@ mod connection_identity_tests {
         let id = "display-1234567890abcdef";
         let mut display = settings.display_settings_for(id, false);
         display.taskbar = true;
-        display.system_usage = true;
         display.edge = true;
         display.edge_side = EdgeSide::Left;
         display.taskbar_offset = 95;
@@ -2635,7 +2604,6 @@ mod connection_identity_tests {
         );
         assert!(!old.profile_visible("hid-1234"));
         assert!(old.placement("hid-1234").devices);
-        assert!(!old.taskbar_system_usage);
     }
 
     #[test]

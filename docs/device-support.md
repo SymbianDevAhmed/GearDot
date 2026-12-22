@@ -41,7 +41,7 @@ These implementations are based on the listed HID or Bluetooth protocols. Indivi
 
 When connection types share a Windows device container, GearDot can use one card and prefer the connection with a current battery reading. A shared model name across USB, a receiver and Bluetooth is insufficient to join the cards. Manual linking remains useful when Windows assigns different device containers.
 
-**Settings → Display settings** enables separate taskbar and edge slider settings for each display. **Settings → Taskbar indicator** controls CPU, GPU and RAM readings in single-display mode. In independent mode, set system readings for each display. Windows controls the location of native notification-area icons when the indicator falls back to them.
+**Settings → Display settings** enables separate taskbar and edge slider settings for each display. Windows controls the location of native notification-area icons when the indicator falls back to them.
 
 ## Controllers
 

@@ -82,8 +82,15 @@ impl DetailsCard {
                 (_, seconds) if seconds > expiry => format!("{seconds} s ago, stale"),
                 (_, seconds) => format!("{seconds} s ago"),
             };
-        let bluetooth = snapshot.connected_bluetooth(now).count();
-        let wired = snapshot.preferred_inputs(now).count();
+        // Counted from the list below, by how each device is connected. (The raw Bluetooth
+        // scan only counts devices without another reader, so it showed 0 beside a list of
+        // Bluetooth earbuds read through Windows.)
+        let cards = self.device_cards(palette, &snapshot, now);
+        let bluetooth = cards
+            .iter()
+            .filter(|card| card.connection == Connection::Bluetooth)
+            .count();
+        let wired = cards.len() - bluetooth;
         ui.label(
             egui::RichText::new(format!(
                 "Bluetooth {bluetooth} · USB {wired} · Last scan: {}",
@@ -93,7 +100,7 @@ impl DetailsCard {
             .color(colour(palette.muted)),
         )
         .on_hover_text(format!(
-            "Bluetooth: {bluetooth} devices, last scan: {}.\nUSB, audio and XInput: {wired} \
+            "Bluetooth: {bluetooth} devices, last scan: {}.\nUSB and receivers: {wired} \
              devices, last scan: {}.",
             scan_age(snapshot.bluetooth_checked_at, 45),
             scan_age(snapshot.inputs_checked_at, 60)
@@ -114,7 +121,6 @@ impl DetailsCard {
         ui.add_space(4.0);
 
         // Every detected device in one list: connection, level and where the level comes from.
-        let cards = self.device_cards(palette, &snapshot, now);
         section_card(ui, "Detected devices", |ui| {
             if cards.is_empty() {
                 ui.weak("No devices detected. Connect a device, then select Rescan.");

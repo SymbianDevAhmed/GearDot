@@ -1,42 +1,63 @@
 # Changelog
 
-## 1.0.1 — 2026-12-21
+## 1.1.0 — 2026-12-22
 
-- Add **Report this device on GitHub…** to each device card. It opens a device report with the model, connection, version and the device's diagnostic report already filled in.
-- Version the settings file. Before an upgrade changes it, GearDot keeps a copy (`settings-v1-before-upgrade.json`). An unreadable file, or one from a newer GearDot, is also kept aside instead of being overwritten.
-- Move the data folder from `%LOCALAPPDATA%\G435Battery` to `%LOCALAPPDATA%\GearDot` on first start. If the old folder is in use, GearDot keeps using it and retries at the next start.
-- Turn on screen reader support (AccessKit) in the GearDot window.
-- Add headless tests for device cards and settings switches.
-- Add a bug report form, a security policy and a code signing policy.
+**Why 1.1.0 and not 1.0.1:** a patch number (1.0.x) is for fixes only. This release adds features, removes the CPU, GPU and RAM readings and changes the settings file, so it is a minor version. Settings from 1.0.0 are upgraded automatically, and a copy of the old file is kept.
 
-- Show the time left or the time until full on device cards when battery history is on.
+### New
+
+- Device cards show the time left or the time until full, such as "About 6 h left". Battery history, which this needs, is now on by default and stays on this PC.
+- When one device shows up on two connections, such as a headset on its receiver and on Bluetooth, GearDot offers to link them into one card.
+- **Report on GitHub…** in each card menu opens a device report with the model, connection, version and diagnostic report filled in.
+- **Hide device** in each card menu. Bring the device back from Settings → Device profiles.
+- **Mute alerts** for 1 hour or until GearDot exits, from the right-click menu of the GearDot icon, the taskbar indicator or the slider.
+- One taskbar icon per device type, showing the lowest level. Point at it to see each device.
+- A daily update check with one notification per new version, and **Check now** in About.
+- Settings backup inside Settings: **Backup**, **Restore…** (from this PC or another one) and **Open folder**.
+- An ⓘ beside settings explains each one when you point at it.
+- A short tip on Devices the first time GearDot opens.
+- A clear message when the window cannot open, for example on a PC without OpenGL 2.0, instead of nothing appearing.
+- Screen reader support in the GearDot window.
+- Checked on real hardware: VXE MAD R (receiver and cable) matches the VXE app; Huawei FreeArc, FreeBuds 6i and Mouse CD23, and Soundcore K20i and Life P2 Mini match their vendors' apps; the Logitech G435 receiver estimate is within 5 points of the Bluetooth reading near full charge.
+
+### Changed
+
+- Settings save as soon as they change; there is no Save button. **Restore defaults** asks first and keeps Start with Windows, HID calibrations and linked devices.
+- Simpler Settings: 38 options instead of 48, and 8 per device instead of 13, with shorter labels.
+- Sidebar: Devices, Earbuds and Diagnostics, then Settings and About. The Controls page is gone: display settings moved to Settings and temporary mute to the right-click menu.
+- Diagnostics: actions in one row, a one-line scan summary and one list of detected devices with where each level comes from. HID calibration is folded under **Advanced**.
+- About: one card with the version and the update status.
+- Devices without a battery reading, such as wired keyboards, fold into a compact list at the bottom of Devices.
 - Earbuds that report one overall level no longer show empty left, case and right tiles.
-- Fold devices without a battery reading, such as wired keyboards, into a compact list at the bottom of Devices.
-- Reorganise the sidebar: Devices, Earbuds and Diagnostics at the top, and Settings and About below a divider. The Controls page is gone: its toggles were already in Settings, per-display settings moved to Settings → Display settings, and temporary mute moved to the right-click menu (**Mute alerts**) of the notification-area icon, the taskbar indicator and the slider.
-- Simpler Settings (48 options down to 38, and 8 per device instead of 13): settings save as soon as they change (no Save button; Restore defaults asks first); CPU, GPU and RAM readings are removed; the slider keeps only its hover delay among the timing options; per-device settings drop Show in Devices, Pin, Name and the per-device refresh interval (Pin and Rename stay on the card); a device is hidden from its card menu (**Hide device**) and brought back from Settings → Device profiles.
-- New: a short first-start tip on Devices explains the taskbar indicator and the right-click menus; when one device shows up on two connections, GearDot offers to link them into one card; battery history is on by default (it powers the time left on cards); the screen-edge slider is off for new installs.
-- Consistent names: **Devices** in the right-click menus (was Battery details), **Taskbar indicator** (was Widget), and **Open folder** in Diagnostics and Settings backup.
-- Shorter labels across the app, with an ⓘ beside settings that explains them when you point at it, and buttons that share a row in equal widths (Settings backup, Diagnostics, dialogs).
-- Settings fixes from a full pass over every control: **Show device** is now one switch at the top of each device profile (the places below it are greyed while it is off); options that stay global (one icon per type, tray icon battery, animation) stay visible with independent display settings; alerts are greyed while muted and **Test notification** says why it is unavailable; animation options are greyed while **Reduce motion** is on; the two animation options have distinct names; **Restore defaults** keeps Start with Windows and HID calibrations; portable copies no longer show an unsaved Start with Windows change.
-- Tidy Diagnostics: actions in one row, one scan summary line, one list of detected devices with the source of each level, and HID calibration folded away. Battery history moved to Settings → General.
-- Move backup into Settings: one card with the time of the last backup and three buttons: **Backup**, **Restore…** (any backup file, from this PC or another one) and **Open backup folder**.
-- Shorten the About page to one card with the version and edition, and a one-row update status.
-- Show one taskbar icon per device type with the lowest level; hovering lists every device. Turn it off in Settings → Taskbar indicator.
-- Give look-alike icons, such as two pairs of earbuds of one brand, different colours when they are shown separately.
-- Check GitHub for a newer release once a day, with one notification per version, a **Check now** button and a switch under About → Updates.
+- Look-alike taskbar icons, such as two pairs of earbuds of one brand, get different colours.
+- Device names come from a device registry instead of generic Windows names such as "USB Receiver".
+- Menu names: **Devices** (was Battery details), **Taskbar indicator** (was Widget), and **Open folder** in Diagnostics and Settings backup.
+- New installs start with the screen-edge slider off. Existing settings keep it as it was.
+- The data folder moves from `%LOCALAPPDATA%\G435Battery` to `%LOCALAPPDATA%\GearDot` on first start. If the old folder is in use, GearDot keeps using it and tries again at the next start.
+- The settings file now has a version number. Before an upgrade changes it, GearDot keeps a copy (`settings-v1-before-upgrade.json`). An unreadable file, or one from a newer GearDot, is kept aside instead of being overwritten.
 
-- Skip a MAD R reply with an out-of-range voltage and keep waiting for a valid reply, instead of ending the read with an error.
-- Write the battery history file through a temporary file, so a crash or power loss mid-write cannot truncate it.
-- Give each CSV export its own file name, so two exports in the same second no longer overwrite each other.
-- Add edge-case tests for the voltage curve, G435 and MAD R reports, HID calibration and battery forecasts.
-- Remove the obsolete v0.1.0 publish workflow and the unused `BatteryReading::is_low`.
-- Rename the contributor guide to `docs/adding-devices.md` and link it to the device compatibility list.
-- Add a device registry: model codes, verification status and evidence in `assets/devices/catalog.json`, and a generated [device registry](docs/device-registry.md) page.
-- Show the registry name instead of a generic Windows name such as "USB Receiver".
-- Check that every USB ID in the device documentation has a reader or registry entry.
-- Add a device report issue template.
-- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
-- Run CI on pull requests and audit dependencies with `cargo audit`.
+### Removed
+
+- CPU, GPU and RAM readings, on the taskbar, per display and on Devices. Old settings that turned them on still load.
+- Slider timing options except **Hover delay**.
+- The per-device refresh interval. Every device uses the refresh interval in Settings → General.
+- **Show in Devices**, **Pin** and **Name** in device profiles. Pin and Rename stay on each card.
+
+### Fixed
+
+- A MAD R reply with an out-of-range voltage no longer ends the read with an error.
+- Battery history is written through a temporary file, so a crash or power loss cannot cut it short.
+- Two CSV exports in the same second no longer overwrite each other.
+- Portable copies no longer show an unsaved Start with Windows change.
+- Options that still apply with per-display settings (one icon per type, tray icon, animation) are no longer hidden.
+- `serde_json` 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+
+### For contributors
+
+- A device registry (`assets/devices/catalog.json`) with verification status and evidence, and a generated [device registry](https://github.com/SymbianDevAhmed/GearDot/blob/main/docs/device-registry.md) page. A test checks that every documented USB ID has a reader or registry entry.
+- Device report and bug report forms, a [security policy](https://github.com/SymbianDevAhmed/GearDot/blob/main/SECURITY.md) and a [code signing policy](https://github.com/SymbianDevAhmed/GearDot/blob/main/CODE_SIGNING.md).
+- CI runs on pull requests, audits dependencies with `cargo audit`, and runs UI tests and edge-case tests for the voltage curve, device reports, HID calibration and forecasts.
+- The contributor guide is now `docs/adding-devices.md`. The obsolete v0.1.0 publish workflow and the unused `BatteryReading::is_low` are removed.
 
 ## 1.0.0 — first stable release
 

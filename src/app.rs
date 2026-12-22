@@ -69,9 +69,6 @@ pub struct TrayApp {
     widget: Option<TaskbarWidget>,
     edge: Option<TaskbarWidget>,
     display_widgets: BTreeMap<(String, bool), Option<TaskbarWidget>>,
-    system_usage: crate::system_usage::Sampler,
-    system_values: [Option<u8>; 3],
-    fallback_system_usage: bool,
     bluetooth_failures: u8,
     bluetooth_pending: bool,
     next_bluetooth: Instant,
@@ -229,9 +226,6 @@ impl TrayApp {
             widget: None,
             edge: None,
             display_widgets: BTreeMap::new(),
-            system_usage: Default::default(),
-            system_values: [None; 3],
-            fallback_system_usage: false,
             bluetooth_failures: 0,
             bluetooth_pending: false,
             next_bluetooth: now,
@@ -898,7 +892,7 @@ impl TrayApp {
     }
 
     fn update_widget_surfaces(&mut self, readings: &[WidgetReading]) {
-        use crate::taskbar::{displays, with_system_usage};
+        use crate::taskbar::displays;
         let mut taskbar_options = self.settings.widget_options();
         let mut edge_options = self.settings.slider_options();
         let battery = readings_for_display(readings, &self.settings, false);
@@ -909,34 +903,13 @@ impl TrayApp {
         } else {
             Vec::new()
         };
-        let sample = if is_independent {
-            taskbar_options.taskbar
-                && active_displays.iter().any(|d| {
-                    let p = self.settings.display_settings_for(&d.id, d.primary);
-                    p.taskbar && p.system_usage
-                })
-        } else {
-            taskbar_options.taskbar && taskbar_options.system_usage
-        };
-        if sample {
-            self.system_values = self.system_usage.sample(Instant::now());
-        } else {
-            self.system_usage = Default::default();
-            self.system_values = [None; 3];
-        }
-        self.fallback_system_usage = false;
         self.tray_fallback = false;
         if is_independent {
             taskbar_options.taskbar = false;
             edge_options.edge = false;
         }
         if let Some(widget) = self.widget.as_mut() {
-            let values = if !is_independent && taskbar_options.system_usage {
-                with_system_usage(battery.clone(), self.system_values)
-            } else {
-                battery.clone()
-            };
-            widget.update(values, taskbar_options);
+            widget.update(battery.clone(), taskbar_options);
             self.tray_fallback = !is_independent && widget.fallback_active();
         } else {
             self.tray_fallback = !is_independent && taskbar_options.taskbar;
@@ -946,7 +919,6 @@ impl TrayApp {
         }
         if !is_independent {
             self.display_widgets.clear();
-            self.fallback_system_usage = self.tray_fallback && taskbar_options.system_usage;
         } else {
             let base = self.settings.widget_options();
             let edge_base = self.settings.slider_options();
@@ -986,8 +958,6 @@ impl TrayApp {
                     });
                     let values = if is_edge {
                         edge.clone()
-                    } else if options.system_usage {
-                        with_system_usage(battery.clone(), self.system_values)
                     } else {
                         battery.clone()
                     };
@@ -1000,7 +970,6 @@ impl TrayApp {
                     };
                     if !is_edge && fallback {
                         self.tray_fallback = true;
-                        self.fallback_system_usage |= options.system_usage;
                     }
                 }
             }
@@ -1109,19 +1078,12 @@ impl TrayApp {
         let light = crate::taskbar::light_taskbar();
         let palette = Palette::for_theme(light);
         // Leave a bounded number of native icons even if a machine has many peripherals.
-        let readings = if self.fallback_system_usage {
-            crate::taskbar::with_system_usage(readings, self.system_values)
-        } else {
-            readings
-        };
         let readings = readings.into_iter().take(24).collect::<Vec<_>>();
         self.fallback_icons
             .retain(|id, _| readings.iter().any(|r| &r.id == id));
         for reading in readings {
             let level = (!reading.unavailable).then_some(reading.level);
-            let colour = if reading.metric.is_some() {
-                palette.accent
-            } else if reading.stale || reading.unavailable {
+            let colour = if reading.stale || reading.unavailable {
                 palette.muted
             } else {
                 palette.battery_colour(
@@ -1529,9 +1491,7 @@ impl ApplicationHandler<Event> for TrayApp {
         let now = Instant::now();
         if now >= self.next_settings {
             self.refresh_settings(now);
-            if !self.suspended
-                && (self.settings.independent_displays || self.settings.taskbar_system_usage)
-            {
+            if !self.suspended && self.settings.independent_displays {
                 let readings = widget_readings(&self.settings, &self.snapshot, unix_now());
                 self.update_widget_surfaces(&readings);
             }
