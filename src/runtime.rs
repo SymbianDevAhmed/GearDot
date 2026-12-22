@@ -12,6 +12,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE, HWND,
+        LPARAM, LRESULT, WPARAM,
     },
     System::{
         LibraryLoader::GetModuleHandleW,
@@ -468,11 +469,40 @@ pub fn details_hwnd(frame: &eframe::Frame) -> Option<HWND> {
     Some(handle.hwnd.get() as HWND)
 }
 
+const FRAMELESS_SUBCLASS: usize = 1;
+
+/// Stops Windows from painting its own title bar and border over the client-drawn window.
+/// Without this they stay visible while a file picker is open, because GearDot cannot
+/// repaint until the picker closes.
+unsafe extern "system" fn frameless_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    _data: usize,
+) -> LRESULT {
+    // Undocumented messages that draw the themed caption and frame.
+    const WM_NCUAHDRAWCAPTION: u32 = 0x00AE;
+    const WM_NCUAHDRAWFRAME: u32 = 0x00AF;
+    match message {
+        WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => 0,
+        // -1 asks DefWindowProc to change the active state without repainting the frame.
+        WM_NCACTIVATE => DefSubclassProc(hwnd, message, wparam, -1),
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(frameless_proc), id);
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+        _ => DefSubclassProc(hwnd, message, wparam, lparam),
+    }
+}
+
 pub fn keep_details_frameless(hwnd: HWND) {
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         let caption = (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX) as isize;
         if style & caption != 0 {
+            SetWindowSubclass(hwnd, Some(frameless_proc), FRAMELESS_SUBCLASS, 0);
             SetWindowLongPtrW(hwnd, GWL_STYLE, style & !caption);
             SetWindowPos(
                 hwnd,
@@ -704,4 +734,64 @@ pub fn choose_file(frame: &eframe::Frame, filter: &str) -> io::Result<Option<std
         .position(|&unit| unit == 0)
         .unwrap_or(file.len());
     Ok(Some(PathBuf::from(OsString::from_wide(&file[..end]))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SEEN: RefCell<Vec<(u32, LPARAM)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "system" fn recorder(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        SEEN.with_borrow_mut(|seen| seen.push((message, lparam)));
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    #[test]
+    fn frameless_window_never_paints_a_system_frame() {
+        let class = wide("GearDotFramelessTest");
+        unsafe {
+            let mut definition: WNDCLASSW = zeroed();
+            definition.lpfnWndProc = Some(recorder);
+            definition.hInstance = GetModuleHandleW(null());
+            definition.lpszClassName = class.as_ptr();
+            assert_ne!(RegisterClassW(&definition), 0);
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                class.as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                200,
+                200,
+                null_mut(),
+                null_mut(),
+                definition.hInstance,
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            keep_details_frameless(hwnd);
+            assert_eq!(
+                GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CAPTION as isize,
+                0,
+                "the caption style is removed"
+            );
+            SEEN.with_borrow_mut(Vec::clear);
+            SendMessageW(hwnd, WM_NCPAINT, 1, 0);
+            SendMessageW(hwnd, WM_NCACTIVATE, 0, 0);
+            let seen = SEEN.with_borrow(Vec::clone);
+            assert!(seen.iter().all(|(message, _)| *message != WM_NCPAINT));
+            assert!(seen.contains(&(WM_NCACTIVATE, -1)));
+            assert_ne!(DestroyWindow(hwnd), 0);
+        }
+    }
 }
