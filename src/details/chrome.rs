@@ -178,38 +178,9 @@ pub(super) fn navigation_item(
                 colour(palette.background),
             );
         }
-        Page::QuickControls => {
-            painter.add(egui::Shape::line(
-                vec![
-                    p(1.0, -7.0),
-                    p(-5.0, 1.0),
-                    p(0.0, 1.0),
-                    p(-1.0, 7.0),
-                    p(5.0, -1.0),
-                    p(0.0, -1.0),
-                    p(1.0, -7.0),
-                ],
-                stroke,
-            ));
-        }
         Page::Diagnostics => {
             painter.circle_stroke(p(-1.5, -1.5), 4.5, stroke);
             painter.line_segment([p(2.0, 2.0), p(6.0, 6.0)], stroke);
-        }
-        Page::Backup => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(-6.4, -3.6), p(6.4, 6.0)),
-                1.4,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.rect_stroke(
-                Rect::from_min_max(p(-7.2, -6.6), p(7.2, -3.6)),
-                1.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment([p(-2.0, 0.0), p(2.0, 0.0)], stroke);
         }
         Page::Settings => {
             for (y, x) in [(-4.5, -2.5), (0.0, 2.0), (4.5, -1.0)] {

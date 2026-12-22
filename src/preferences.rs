@@ -101,8 +101,6 @@ pub struct DisplaySettings {
     pub taskbar_mode: TaskbarMode,
     pub connection_icons: bool,
     pub background: bool,
-    #[serde(rename = "system_metrics_enabled")]
-    pub system_usage: bool,
     pub edge: bool,
     pub edge_scale: u16,
     pub edge_side: EdgeSide,
@@ -118,7 +116,6 @@ impl Default for DisplaySettings {
             taskbar_mode: TaskbarMode::Adaptive,
             connection_icons: true,
             background: false,
-            system_usage: false,
             edge: false,
             edge_scale: 100,
             edge_side: EdgeSide::Right,
@@ -136,7 +133,6 @@ impl DisplaySettings {
             taskbar_mode: self.taskbar_mode,
             connection_icons: self.connection_icons,
             taskbar_background: self.background,
-            system_usage: self.system_usage,
             ..base
         }
     }
@@ -162,7 +158,6 @@ pub struct WidgetOptions {
     pub connection_icons: bool,
     pub taskbar_background: bool,
     pub taskbar_mode: TaskbarMode,
-    pub system_usage: bool,
     pub monitor_slot: u8,
     pub offset: u16,
     pub taskbar: bool,
@@ -365,9 +360,26 @@ impl MadRVariant {
     }
 }
 
+/// Version of the settings file this build writes. Raise it, and add a step to
+/// `Settings::migrate`, whenever a saved field is renamed, removed or reinterpreted.
+pub const SETTINGS_VERSION: u32 = 3;
+
+/// Files written before versioning carry no number and are version 1.
+fn legacy_settings_version() -> u32 {
+    1
+}
+
+/// For flags added later: a file that already exists belongs to someone who has used GearDot.
+fn already_done() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The settings file format; see `SETTINGS_VERSION`.
+    #[serde(default = "legacy_settings_version")]
+    pub settings_version: u32,
     pub start_with_windows: bool,
     pub low_notifications: bool,
     pub full_notifications: bool,
@@ -381,14 +393,10 @@ pub struct Settings {
     pub reduce_motion: bool,
     pub compact_device_cards: bool,
     pub show_last_battery: bool,
-    pub show_system_usage: bool,
     /// Look for a newer GearDot release once a day.
     pub check_for_updates: bool,
     /// Show one taskbar icon per device type, listing the devices on hover.
     pub taskbar_group_by_type: bool,
-    // Older settings could contain true from the previous on-by-default setting.
-    #[serde(rename = "taskbar_system_metrics_enabled")]
-    pub taskbar_system_usage: bool,
     pub independent_displays: bool,
     pub display_settings: std::collections::BTreeMap<String, DisplaySettings>,
     pub controller_vibration: bool,
@@ -423,11 +431,17 @@ pub struct Settings {
     pub devices_background: Option<String>,
     pub background_opacity: u8,
     pub theme_transparency: std::collections::BTreeMap<VisualTheme, u8>,
+    /// The first-start tip on the Devices page was closed.
+    #[serde(default = "already_done")]
+    pub welcome_dismissed: bool,
+    /// Pairs of device ids (see `device_links::pair_key`) the user said are not one device.
+    pub not_linked: std::collections::BTreeSet<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            settings_version: SETTINGS_VERSION,
             start_with_windows: false,
             low_notifications: true,
             full_notifications: true,
@@ -441,10 +455,8 @@ impl Default for Settings {
             reduce_motion: false,
             compact_device_cards: false,
             show_last_battery: false,
-            show_system_usage: false,
             check_for_updates: true,
             taskbar_group_by_type: true,
-            taskbar_system_usage: false,
             independent_displays: false,
             display_settings: Default::default(),
             controller_vibration: false,
@@ -461,7 +473,9 @@ impl Default for Settings {
             notification_sound: true,
             battery_alerts_muted: false,
             taskbar_widget: true,
-            edge_widget: true,
+            // The slider opens when the pointer reaches the screen edge, which surprises
+            // people who did not ask for it; it is one switch away in Settings.
+            edge_widget: false,
             connection_alerts: false,
             tray_device: None,
             edge_side: EdgeSide::Right,
@@ -472,17 +486,38 @@ impl Default for Settings {
             detected_profiles: Default::default(),
             linked_devices: Default::default(),
             hid_calibrations: Default::default(),
-            battery_history: false,
+            // Needed for the time left on device cards; readings stay on this PC.
+            battery_history: true,
             device_placements: Default::default(),
             devices_background: None,
             background_opacity: 45,
             theme_transparency: Default::default(),
+            welcome_dismissed: false,
+            not_linked: Default::default(),
         }
     }
 }
 
 impl Settings {
+    /// Defaults for Restore defaults, keeping what describes this PC and its devices:
+    /// Windows startup, HID calibrations, linked devices and the closed first-start tip.
+    pub fn defaults_keeping_device_data(&self) -> Self {
+        Self {
+            start_with_windows: self.start_with_windows,
+            hid_calibrations: self.hid_calibrations.clone(),
+            linked_devices: self.linked_devices.clone(),
+            not_linked: self.not_linked.clone(),
+            welcome_dismissed: self.welcome_dismissed,
+            ..Self::default()
+        }
+    }
+
     pub fn validated(mut self) -> Self {
+        let mut kept = 0;
+        self.not_linked.retain(|key| {
+            kept += 1;
+            key.len() <= 130 && kept <= 32
+        });
         self.low_threshold = self.low_threshold.clamp(5, 50);
         self.refresh_seconds = self.refresh_seconds.clamp(15, 300);
         self.widget_scale = self.widget_scale.clamp(80, 130);
@@ -654,6 +689,25 @@ impl Settings {
         }
     }
 
+    /// Shows or hides a device everywhere: Devices, the taskbar and the slider.
+    pub fn set_profile_visible(&mut self, id: &str, visible: bool) {
+        let id = self.linked_profile(id).to_owned();
+        match DeviceKind::ALL
+            .into_iter()
+            .find(|kind| kind.profile_id() == id)
+        {
+            Some(DeviceKind::Headset) => self.show_headset = visible,
+            Some(DeviceKind::Mouse) => self.show_mouse = visible,
+            None => {
+                let profile = self.detected_profiles.entry(id.clone()).or_default();
+                profile.visible = visible;
+                if *profile == DetectedProfile::default() {
+                    self.detected_profiles.remove(&id);
+                }
+            }
+        }
+    }
+
     pub fn set_display_name(&mut self, id: &str, name: &str) {
         let name = validated_name(name);
         if id == DeviceKind::Headset.profile_id() {
@@ -720,7 +774,94 @@ impl Settings {
         write_json("settings-backup.json", &self.clone().validated())
     }
     pub fn restore_backup() -> io::Result<Self> {
-        read_json::<Self>("settings-backup.json").map(Self::validated)
+        Self::restore_backup_from(&data_dir()?.join("settings-backup.json"))
+    }
+
+    /// Reads a settings backup from any file, such as one copied from another PC.
+    /// Backups from older versions are upgraded; the file itself is not changed.
+    pub fn restore_backup_from(path: &std::path::Path) -> io::Result<Self> {
+        let mut settings: Self =
+            serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)?;
+        if settings.settings_version < SETTINGS_VERSION {
+            settings.migrate();
+        }
+        Ok(settings.validated())
+    }
+
+    /// Unix time of the last backup in the data folder, if there is one.
+    pub fn backup_time() -> Option<u64> {
+        let modified = fs::metadata(data_dir().ok()?.join("settings-backup.json"))
+            .ok()?
+            .modified()
+            .ok()?;
+        Some(
+            modified
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs(),
+        )
+    }
+
+    /// Brings settings saved by an older GearDot up to `SETTINGS_VERSION`.
+    fn migrate(&mut self) {
+        // Version 1 → 2: the format is unchanged; the file only gains its version number.
+        if self.settings_version < 3 {
+            // Version 3 simplified Settings. Hidden timing values go back to defaults
+            // (only the hover delay is still adjustable), battery history is on so the
+            // time left shows on cards, and a device hidden only from Devices is now
+            // hidden everywhere, because hiding is one switch.
+            self.edge_timing = crate::edge_motion::EdgeTiming {
+                hover_ms: self.edge_timing.hover_ms,
+                ..Default::default()
+            };
+            self.battery_history = true;
+            let hidden: Vec<String> = self
+                .device_placements
+                .iter()
+                .filter(|(_, placement)| !placement.devices)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in hidden {
+                if let Some(placement) = self.device_placements.get_mut(&id) {
+                    placement.devices = true;
+                }
+                self.set_profile_visible(&id, false);
+            }
+        }
+        self.settings_version = SETTINGS_VERSION;
+    }
+
+    /// Reads `settings.json` from `dir`, never losing a file this build cannot fully use:
+    /// an unreadable file, a file from an older version before migration, and a file from a
+    /// newer version are each copied aside before GearDot can overwrite them.
+    fn load_in(dir: &std::path::Path) -> Self {
+        let Ok(bytes) = fs::read(dir.join("settings.json")) else {
+            return Self::default().validated();
+        };
+        let keep_copy = |name: &str| {
+            let copy = dir.join(name);
+            if !copy.exists() {
+                let _ = fs::write(copy, &bytes);
+            }
+        };
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(mut settings) => {
+                if settings.settings_version > SETTINGS_VERSION {
+                    keep_copy("settings-from-newer-version.json");
+                } else if settings.settings_version < SETTINGS_VERSION {
+                    keep_copy(&format!(
+                        "settings-v{}-before-upgrade.json",
+                        settings.settings_version
+                    ));
+                    settings.migrate();
+                }
+                settings.validated()
+            }
+            Err(_) => {
+                keep_copy("settings-unreadable.json");
+                Self::default().validated()
+            }
+        }
     }
     pub fn default_profile(&self) -> DeviceProfile {
         DeviceProfile {
@@ -739,8 +880,10 @@ impl Settings {
             self.default_profile()
         }
     }
-    pub fn poll_seconds(&self, kind: DeviceKind) -> u64 {
-        self.profile(kind).refresh_seconds
+    /// Every device is read at the one refresh interval; the per-device interval was
+    /// removed in 1.1.0 and an old value is ignored.
+    pub fn poll_seconds(&self, _kind: DeviceKind) -> u64 {
+        self.refresh_seconds
     }
     pub fn reconnect_seconds(&self) -> u64 {
         4
@@ -761,7 +904,6 @@ impl Settings {
                 taskbar_mode: self.taskbar_mode,
                 connection_icons: self.connection_icons,
                 background: self.taskbar_background,
-                system_usage: self.taskbar_system_usage,
                 edge: true,
                 edge_scale: slider.scale,
                 edge_side: self.edge_side,
@@ -798,7 +940,6 @@ impl Settings {
             connection_icons: self.connection_icons,
             taskbar_background: self.taskbar_background,
             taskbar_mode: self.taskbar_mode,
-            system_usage: self.taskbar_system_usage,
             monitor_slot: self.monitor_slot,
             offset: self.widget_offset,
             taskbar: self.taskbar_widget,
@@ -811,9 +952,16 @@ impl Settings {
         }
     }
     pub fn load() -> Self {
-        read_json::<Self>("settings.json")
-            .unwrap_or_default()
-            .validated()
+        let mut settings = match data_dir() {
+            Ok(dir) => Self::load_in(&dir),
+            Err(_) => Self::default().validated(),
+        };
+        // Portable copies never start with Windows, even with settings copied from an
+        // installed copy; otherwise Settings would show a change that cannot be saved.
+        if is_portable() {
+            settings.start_with_windows = false;
+        }
+        settings
     }
     pub fn save(&self) -> io::Result<()> {
         write_json("settings.json", &self.clone().validated())
@@ -868,9 +1016,24 @@ pub fn data_dir() -> io::Result<PathBuf> {
 }
 
 fn local_data_dir() -> io::Result<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("G435Battery"))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA unavailable"))
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        std::env::var_os("LOCALAPPDATA").map(|base| resolve_data_dir(std::path::Path::new(&base)))
+    })
+    .clone()
+    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA unavailable"))
+}
+
+/// GearDot's folder under `base`. The folder from before the rename, `G435Battery`, is moved
+/// on first use. If Windows cannot move it yet (for example while an older copy is still
+/// running), the old folder keeps being used and the move is retried at the next start.
+fn resolve_data_dir(base: &std::path::Path) -> PathBuf {
+    let current = base.join("GearDot");
+    let legacy = base.join("G435Battery");
+    if !current.exists() && legacy.is_dir() && fs::rename(&legacy, &current).is_err() {
+        return legacy;
+    }
+    current
 }
 
 pub fn live_data_dir() -> io::Result<PathBuf> {
@@ -1644,6 +1807,114 @@ impl AlertTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("geardot-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn settings_without_a_version_are_upgraded_and_kept_aside() {
+        let dir = scratch("settings-v1");
+        let old = r#"{"low_threshold": 25, "start_with_windows": true}"#;
+        fs::write(dir.join("settings.json"), old).unwrap();
+        let settings = Settings::load_in(&dir);
+        assert_eq!(settings.settings_version, SETTINGS_VERSION);
+        assert_eq!(
+            settings.low_threshold, 25,
+            "existing values survive the upgrade"
+        );
+        assert!(settings.start_with_windows);
+        assert_eq!(
+            fs::read_to_string(dir.join("settings-v1-before-upgrade.json")).unwrap(),
+            old
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_backup_from_any_folder_and_version_can_be_restored() {
+        let dir = scratch("backup-restore");
+        let file = dir.join("from-another-pc.json");
+        fs::write(&file, r#"{"low_threshold": 35}"#).unwrap();
+        let restored = Settings::restore_backup_from(&file).unwrap();
+        assert_eq!(restored.low_threshold, 35);
+        assert_eq!(restored.settings_version, SETTINGS_VERSION);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            r#"{"low_threshold": 35}"#
+        );
+        fs::write(&file, "not json").unwrap();
+        assert!(Settings::restore_backup_from(&file).is_err());
+        assert!(Settings::restore_backup_from(&dir.join("missing.json")).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_kept_before_defaults_are_used() {
+        let dir = scratch("settings-broken");
+        fs::write(dir.join("settings.json"), "{ not json").unwrap();
+        let settings = Settings::load_in(&dir);
+        assert_eq!(settings, Settings::default().validated());
+        assert_eq!(
+            fs::read_to_string(dir.join("settings-unreadable.json")).unwrap(),
+            "{ not json"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_from_a_newer_version_are_kept_aside() {
+        let dir = scratch("settings-newer");
+        let newer = format!(
+            r#"{{"settings_version": {}, "low_threshold": 30, "future_option": true}}"#,
+            SETTINGS_VERSION + 1
+        );
+        fs::write(dir.join("settings.json"), &newer).unwrap();
+        let settings = Settings::load_in(&dir);
+        assert_eq!(settings.low_threshold, 30);
+        assert_eq!(
+            fs::read_to_string(dir.join("settings-from-newer-version.json")).unwrap(),
+            newer
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn current_settings_load_without_extra_files() {
+        let dir = scratch("settings-current");
+        let saved = serde_json::to_vec(&Settings::default()).unwrap();
+        fs::write(dir.join("settings.json"), saved).unwrap();
+        assert_eq!(Settings::load_in(&dir), Settings::default().validated());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(
+            Settings::load_in(&dir.join("missing")),
+            Settings::default().validated()
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_old_data_folder_moves_to_the_new_name_once() {
+        let base = scratch("data-dir");
+        fs::create_dir_all(base.join("G435Battery/runtime")).unwrap();
+        fs::write(base.join("G435Battery/settings.json"), "{}").unwrap();
+        let dir = resolve_data_dir(&base);
+        assert_eq!(dir, base.join("GearDot"));
+        assert!(dir.join("settings.json").is_file());
+        assert!(dir.join("runtime").is_dir());
+        assert!(!base.join("G435Battery").exists());
+        // A later start uses the moved folder and leaves any recreated old folder alone.
+        fs::create_dir_all(base.join("G435Battery")).unwrap();
+        assert_eq!(resolve_data_dir(&base), base.join("GearDot"));
+        assert!(base.join("G435Battery").exists());
+        let fresh = scratch("data-dir-fresh");
+        assert_eq!(resolve_data_dir(&fresh), fresh.join("GearDot"));
+        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(fresh);
+    }
     fn mouse(level: u8, charging: bool) -> BatteryReading {
         BatteryReading::from_reported(3900, level, charging).unwrap()
     }
@@ -2055,7 +2326,7 @@ mod tests {
     }
 
     #[test]
-    fn per_device_profiles_keep_their_refresh_intervals() {
+    fn per_device_alerts_stay_but_every_device_uses_one_refresh_interval() {
         let s = Settings {
             animate_charging: true,
             connection_icons: false,
@@ -2075,7 +2346,8 @@ mod tests {
         .validated();
         assert_eq!(s.profile(DeviceKind::Headset).low_threshold, 35);
         assert_eq!(s.profile(DeviceKind::Mouse).low_threshold, 20);
-        assert_eq!(s.poll_seconds(DeviceKind::Headset), 30);
+        // The old per-device interval (30 s) is ignored in favour of the global one.
+        assert_eq!(s.poll_seconds(DeviceKind::Headset), s.refresh_seconds);
         assert_eq!(s.reconnect_seconds(), 4);
         assert_eq!(s.charge_seconds(), 15);
         assert!(s.widget_options().animate);
@@ -2265,30 +2537,19 @@ mod connection_identity_tests {
     }
 
     #[test]
-    fn taskbar_system_metrics_require_an_explicit_choice() {
+    fn removed_cpu_gpu_and_ram_options_in_old_files_are_ignored() {
+        // CPU, GPU and RAM readings were removed in 1.1.0; files that still name them load.
         let legacy: Settings = serde_json::from_str(r#"{
-            "taskbar_system_usage": true,
-            "display_settings": {"display-1234567890abcdef": {"system_usage": true, "taskbar": true}}
+            "show_system_usage": true,
+            "taskbar_system_metrics_enabled": true,
+            "display_settings": {"display-1234567890abcdef": {"system_metrics_enabled": true, "taskbar": true}}
         }"#).unwrap();
-        assert!(!legacy.taskbar_system_usage);
         let display = legacy.display_settings_for("display-1234567890abcdef", true);
         assert!(display.taskbar);
-        assert!(!display.system_usage);
-
-        let mut selected = legacy;
-        selected.taskbar_system_usage = true;
-        selected
-            .display_settings
-            .get_mut("display-1234567890abcdef")
-            .unwrap()
-            .system_usage = true;
-        let restored: Settings =
-            serde_json::from_str(&serde_json::to_string(&selected).unwrap()).unwrap();
-        assert!(restored.taskbar_system_usage);
+        let saved = serde_json::to_string(&legacy).unwrap();
         assert!(
-            restored
-                .display_settings_for("display-1234567890abcdef", true)
-                .system_usage
+            !saved.contains("system"),
+            "nothing about system usage is written back"
         );
     }
 
@@ -2298,7 +2559,6 @@ mod connection_identity_tests {
         let id = "display-1234567890abcdef";
         let mut display = settings.display_settings_for(id, false);
         display.taskbar = true;
-        display.system_usage = true;
         display.edge = true;
         display.edge_side = EdgeSide::Left;
         display.taskbar_offset = 95;
@@ -2317,5 +2577,68 @@ mod connection_identity_tests {
         );
         settings.taskbar_widget = false;
         assert!(!display.taskbar_options(settings.widget_options()).taskbar);
+    }
+
+    #[test]
+    fn version_two_files_move_to_the_simpler_settings() {
+        let mut old: Settings = serde_json::from_str(
+            r#"{"settings_version":2,"battery_history":false,
+                "edge_timing":{"slide_ms":400,"fill_ms":2000,"hover_ms":250,"hide_ms":900,
+                               "replay_fill":true,"detail_ms":300,"detail_delay_ms":200},
+                "device_placements":{"hid-1234":{"devices":false}},
+                "taskbar_system_metrics_enabled":true}"#,
+        )
+        .unwrap();
+        assert!(
+            old.welcome_dismissed,
+            "existing users do not see the first-start tip"
+        );
+        old.migrate();
+        let old = old.validated();
+        assert_eq!(old.settings_version, SETTINGS_VERSION);
+        assert!(old.battery_history);
+        assert_eq!(old.edge_timing.hover_ms, 250);
+        assert_eq!(
+            old.edge_timing.slide_ms,
+            crate::edge_motion::EdgeTiming::default().slide_ms
+        );
+        assert!(!old.profile_visible("hid-1234"));
+        assert!(old.placement("hid-1234").devices);
+    }
+
+    #[test]
+    fn new_installs_start_simple_and_restore_defaults_keeps_device_data() {
+        let fresh = Settings::default();
+        assert!(fresh.battery_history && !fresh.edge_widget);
+        assert!(!fresh.welcome_dismissed);
+
+        let mut used = Settings {
+            start_with_windows: true,
+            welcome_dismissed: true,
+            low_threshold: 40,
+            ..Settings::default()
+        };
+        used.link_devices("hid-1", "bt-1");
+        used.not_linked
+            .insert(crate::device_links::pair_key("hid-2", "bt-2"));
+        let reset = used.defaults_keeping_device_data();
+        assert_eq!(reset.low_threshold, 20);
+        assert!(reset.start_with_windows && reset.welcome_dismissed);
+        assert_eq!(reset.linked_devices, used.linked_devices);
+        assert_eq!(reset.not_linked, used.not_linked);
+    }
+
+    #[test]
+    fn showing_a_device_again_leaves_no_empty_profile() {
+        let mut settings = Settings::default();
+        settings.set_profile_visible("hid-1234", false);
+        assert!(!settings.profile_visible("hid-1234"));
+        settings.set_profile_visible("hid-1234", true);
+        assert!(settings.profile_visible("hid-1234"));
+        assert!(settings.detected_profiles.is_empty());
+
+        let headset = DeviceKind::Headset.profile_id();
+        settings.set_profile_visible(headset, false);
+        assert!(!settings.show_headset && settings.show_mouse);
     }
 }

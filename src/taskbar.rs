@@ -13,8 +13,20 @@ use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
     rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+
+/// Whether alerts are paused from a tray or widget menu; enables "Resume alerts".
+pub static ALERTS_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// A temporary mute chosen from a right-click menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MuteChoice {
+    Hour,
+    Session,
+    Resume,
+}
 use windows_sys::Win32::{
     Foundation::{
         GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -50,6 +62,7 @@ pub enum WidgetEvent {
     DevicesChanged,
     TaskbarFallback,
     Preference(WidgetPreference),
+    Mute(MuteChoice),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,7 +91,6 @@ pub struct WidgetReading {
     pub glyph: crate::icon::DeviceGlyph,
     pub glyph_accent: Option<wireless_battery_monitor::preferences::Accent>,
     pub level: u8,
-    pub metric: Option<&'static str>,
     pub unavailable: bool,
     pub charging: bool,
     pub full: bool,
@@ -211,7 +223,6 @@ pub fn widget_readings(
             estimated: battery.is_some_and(|reading| reading.estimated),
             pinned: false,
             glyph_accent: None,
-            metric: None,
             order: None,
             group: Vec::new(),
             checked_at: battery.map_or(0, |reading| reading.checked_at),
@@ -338,7 +349,7 @@ fn group_title(glyph: crate::icon::DeviceGlyph) -> &'static str {
 /// Combines devices of one type into one taskbar icon. The icon shows the lowest current level,
 /// so a low device is never hidden, and hovering lists every device in the group.
 fn group_by_type(readings: Vec<WidgetReading>) -> Vec<WidgetReading> {
-    let groupable = |reading: &WidgetReading| !reading.id.is_empty() && reading.metric.is_none();
+    let groupable = |reading: &WidgetReading| !reading.id.is_empty();
     let mut out: Vec<WidgetReading> = Vec::new();
     for reading in readings {
         let existing = groupable(&reading)
@@ -566,27 +577,6 @@ pub fn displays() -> Vec<Display> {
     list
 }
 
-pub fn with_system_usage(
-    mut devices: Vec<WidgetReading>,
-    values: [Option<u8>; 3],
-) -> Vec<WidgetReading> {
-    devices.extend(
-        ["CPU", "GPU", "RAM"]
-            .into_iter()
-            .zip(values)
-            .map(|(name, level)| WidgetReading {
-                id: format!("system-{name}"),
-                name: name.into(),
-                metric: Some(name),
-                detail: level.map_or_else(|| "Unavailable".into(), |v| format!("{v}% usage")),
-                unavailable: level.is_none(),
-                level: level.unwrap_or_default(),
-                ..Default::default()
-            }),
-    );
-    devices
-}
-
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -690,7 +680,7 @@ impl TaskbarWidget {
             let class = wide(if edge {
                 "WbmEdgeSlider"
             } else {
-                "G435BatteryTaskbarWidget"
+                "GearDotTaskbarWidget"
             });
             let instance = GetModuleHandleW(null());
             let wc = WNDCLASSW {
@@ -966,7 +956,7 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
     if menu.is_null() {
         return None;
     }
-    AppendMenuW(menu, MF_STRING, 1, wide("Battery details").as_ptr());
+    AppendMenuW(menu, MF_STRING, 1, wide("Devices").as_ptr());
     AppendMenuW(menu, MF_STRING, 4, wide("Settings").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, wide("Refresh now").as_ptr());
     if !edge {
@@ -986,17 +976,39 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
                 widget,
                 flags(options.connection_icons),
                 14,
-                wide("Show connection icons").as_ptr(),
+                wide("Connection icons").as_ptr(),
             );
             AppendMenuW(
                 widget,
                 flags(options.taskbar_background),
                 15,
-                wide("Show battery background").as_ptr(),
+                wide("Background").as_ptr(),
             );
-            if AppendMenuW(menu, MF_POPUP, widget as usize, wide("Widget").as_ptr()) == 0 {
+            if AppendMenuW(
+                menu,
+                MF_POPUP,
+                widget as usize,
+                wide("Taskbar indicator").as_ptr(),
+            ) == 0
+            {
                 DestroyMenu(widget);
             }
+        }
+    }
+    // Same choices as the notification-area menu.
+    let mute = CreatePopupMenu();
+    if !mute.is_null() {
+        AppendMenuW(mute, MF_STRING, 20, wide("For 1 hour").as_ptr());
+        AppendMenuW(mute, MF_STRING, 21, wide("Until GearDot exits").as_ptr());
+        AppendMenuW(mute, MF_SEPARATOR, 0, null());
+        let resume = if ALERTS_PAUSED.load(Ordering::Relaxed) {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        AppendMenuW(mute, resume, 22, wide("Resume alerts").as_ptr());
+        if AppendMenuW(menu, MF_POPUP, mute as usize, wide("Mute alerts").as_ptr()) == 0 {
+            DestroyMenu(mute);
         }
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -1025,6 +1037,9 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
         ))),
         14 => Some(WidgetEvent::Preference(WidgetPreference::ConnectionIcons)),
         15 => Some(WidgetEvent::Preference(WidgetPreference::Background)),
+        20 => Some(WidgetEvent::Mute(MuteChoice::Hour)),
+        21 => Some(WidgetEvent::Mute(MuteChoice::Session)),
+        22 => Some(WidgetEvent::Mute(MuteChoice::Resume)),
         _ => None,
     }
 }
@@ -1150,7 +1165,7 @@ unsafe fn taskbar_strip(controller: HWND, taskbar: HWND, state: &mut WidgetState
     destroy_strip(controller, state);
     state.strip = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_NOACTIVATE,
-        wide("G435BatteryTaskbarWidget").as_ptr(),
+        wide("GearDotTaskbarWidget").as_ptr(),
         wide("GearDot").as_ptr(),
         WS_CHILD | WS_CLIPSIBLINGS,
         0,
@@ -1572,7 +1587,7 @@ fn update_hover(
         "" | "Unknown" => "Connected",
         value => value,
     };
-    let mut status = if reading.metric.is_some() || reading.stale {
+    let mut status = if reading.stale {
         reading.detail.clone()
     } else if reading.low() {
         format!("{value} · Low battery")
@@ -1757,31 +1772,6 @@ unsafe fn render_bitmap<T>(
         } else {
             (origin + s(2), (height - s(17)) / 2)
         };
-        if let Some(metric) = reading.metric {
-            let mid = height / 2;
-            let value = if reading.unavailable {
-                "—".to_owned()
-            } else {
-                format!("{}%", reading.level)
-            };
-            for (label, y0, y1) in [(metric, 0, mid), (value.as_str(), mid, height)] {
-                let text = wide(label);
-                let mut rect = RECT {
-                    left: origin,
-                    top: y0,
-                    right: origin + cell,
-                    bottom: y1,
-                };
-                DrawTextW(
-                    dc,
-                    text.as_ptr(),
-                    (text.len() - 1) as i32,
-                    &mut rect,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-                );
-            }
-            continue;
-        }
         let glyph_size = |unit| if edge { s(unit * 4 / 5) } else { s(unit) };
         if !layout.rings {
             if reading.id.is_empty() && reading.unavailable {
@@ -1912,10 +1902,6 @@ unsafe fn render_bitmap<T>(
             } else {
                 0
             };
-            if reading.metric.is_some() {
-                *pixel = taskbar_hit_pixel(blend_pixel(plate, palette.text, coverage));
-                continue;
-            }
             let label_start = px((21 * i32::from(layout.scale) + 50) / 100, layout.dpi);
             if layout.rings {
                 let dx = (x % cell) as f32 + 0.5 - cell as f32 / 2.0;

@@ -3,8 +3,8 @@ use crate::{
     icon::BatteryIcon,
     runtime::{DetailsPage, Notifier},
     taskbar::{
-        readings_for_display, widget_readings, TaskbarWidget, WidgetEvent, WidgetPreference,
-        WidgetReading,
+        readings_for_display, widget_readings, MuteChoice, TaskbarWidget, WidgetEvent,
+        WidgetPreference, WidgetReading,
     },
 };
 use std::{
@@ -69,9 +69,6 @@ pub struct TrayApp {
     widget: Option<TaskbarWidget>,
     edge: Option<TaskbarWidget>,
     display_widgets: BTreeMap<(String, bool), Option<TaskbarWidget>>,
-    system_usage: crate::system_usage::Sampler,
-    system_values: [Option<u8>; 3],
-    fallback_system_usage: bool,
     bluetooth_failures: u8,
     bluetooth_pending: bool,
     next_bluetooth: Instant,
@@ -89,6 +86,7 @@ pub struct TrayApp {
     details: MenuItem,
     settings_item: MenuItem,
     widget_menu: WidgetMenu,
+    mute_menu: MuteMenu,
     alerts: [AlertTracker; 2],
     detected_alerts: BTreeMap<String, AlertTracker>,
     detected_with_battery: BTreeSet<String>,
@@ -114,6 +112,33 @@ pub struct TrayApp {
     next_update_check: Instant,
 }
 
+/// Tray menu items that pause alerts without opening GearDot.
+struct MuteMenu {
+    hour: MenuItem,
+    session: MenuItem,
+    resume: MenuItem,
+}
+
+impl MuteMenu {
+    fn new(active: bool) -> Self {
+        crate::taskbar::ALERTS_PAUSED.store(active, std::sync::atomic::Ordering::Relaxed);
+        Self {
+            hour: MenuItem::new("For 1 hour", true, None),
+            session: MenuItem::new("Until GearDot exits", true, None),
+            resume: MenuItem::new("Resume alerts", active, None),
+        }
+    }
+
+    fn submenu(&self) -> Result<Submenu, tray_icon::menu::Error> {
+        let submenu = Submenu::new("Mute alerts", true);
+        submenu.append(&self.hour)?;
+        submenu.append(&self.session)?;
+        submenu.append(&PredefinedMenuItem::separator())?;
+        submenu.append(&self.resume)?;
+        Ok(submenu)
+    }
+}
+
 struct WidgetMenu {
     modes: [CheckMenuItem; 4],
     connections: CheckMenuItem,
@@ -127,22 +152,17 @@ impl WidgetMenu {
                 CheckMenuItem::new(mode.label(), true, mode == settings.taskbar_mode, None)
             }),
             connections: CheckMenuItem::new(
-                "Show connection icons",
+                "Connection icons",
                 true,
                 settings.connection_icons,
                 None,
             ),
-            background: CheckMenuItem::new(
-                "Show battery background",
-                true,
-                settings.taskbar_background,
-                None,
-            ),
+            background: CheckMenuItem::new("Background", true, settings.taskbar_background, None),
         }
     }
 
     fn submenu(&self) -> Result<Submenu, tray_icon::menu::Error> {
-        let submenu = Submenu::new("Widget", true);
+        let submenu = Submenu::new("Taskbar indicator", true);
         for item in &self.modes {
             submenu.append(item)?;
         }
@@ -206,9 +226,6 @@ impl TrayApp {
             widget: None,
             edge: None,
             display_widgets: BTreeMap::new(),
-            system_usage: Default::default(),
-            system_values: [None; 3],
-            fallback_system_usage: false,
             bluetooth_failures: 0,
             bluetooth_pending: false,
             next_bluetooth: now,
@@ -231,9 +248,12 @@ impl TrayApp {
             fallback_icons: BTreeMap::new(),
             history: crate::history::DeviceHistory::load(unix_now()),
             refresh: MenuItem::new("Refresh now", true, None),
-            details: MenuItem::new("Battery details", true, None),
+            details: MenuItem::new("Devices", true, None),
             settings_item: MenuItem::new("Settings", true, None),
             widget_menu: WidgetMenu::new(&settings),
+            mute_menu: MuteMenu::new(
+                TemporaryMute::load().active(unix_now(), &snapshot.monitor_session),
+            ),
             alerts: std::array::from_fn(|_| AlertTracker::default()),
             detected_alerts: BTreeMap::new(),
             detected_with_battery: BTreeSet::new(),
@@ -285,6 +305,7 @@ impl TrayApp {
         menu.append(&self.settings_item)?;
         menu.append(&self.refresh)?;
         menu.append(&self.widget_menu.submenu()?)?;
+        menu.append(&self.mute_menu.submenu()?)?;
         menu.append(&self.quit)?;
         Ok(menu)
     }
@@ -335,7 +356,47 @@ impl TrayApp {
             self.open_details(DetailsPage::Settings);
         } else if let Some(preference) = self.widget_menu.selection(event.id()) {
             self.change_widget_preference(preference);
+        } else if event.id() == self.mute_menu.hour.id() {
+            self.mute_from_menu(MuteChoice::Hour);
+        } else if event.id() == self.mute_menu.session.id() {
+            self.mute_from_menu(MuteChoice::Session);
+        } else if event.id() == self.mute_menu.resume.id() {
+            self.mute_from_menu(MuteChoice::Resume);
         }
+    }
+
+    /// The tray icon and the taskbar and slider widgets offer the same mute choices.
+    fn mute_from_menu(&mut self, choice: MuteChoice) {
+        self.set_temporary_mute(match choice {
+            MuteChoice::Hour => TemporaryMute::Until(unix_now() + 3600),
+            MuteChoice::Session => TemporaryMute::Session(self.snapshot.monitor_session.clone()),
+            MuteChoice::Resume => TemporaryMute::Off,
+        });
+    }
+
+    /// Applies a temporary mute chosen from the tray menu at once.
+    fn set_temporary_mute(&mut self, mute: TemporaryMute) {
+        if let Err(error) = mute.save() {
+            let _ = Log::Monitor.event("alerts", &format!("Could not change mute: {error}"));
+            return;
+        }
+        let active = mute.active(unix_now(), &self.snapshot.monitor_session);
+        self.mute_menu.resume.set_enabled(active);
+        crate::taskbar::ALERTS_PAUSED.store(active, std::sync::atomic::Ordering::Relaxed);
+        self.alerts_muted = self.settings.battery_alerts_muted || active;
+        if active {
+            if let Some(notifier) = self.notifier.as_mut() {
+                notifier.clear();
+            }
+        }
+        let _ = Log::Monitor.event(
+            "alerts",
+            if active {
+                "Alerts paused"
+            } else {
+                "Alerts resumed"
+            },
+        );
     }
 
     fn publish_snapshot(&mut self) {
@@ -527,8 +588,11 @@ impl TrayApp {
             self.finish_diagnostic_scan();
         }
         let updated = Settings::load();
-        let muted = updated.battery_alerts_muted
-            || TemporaryMute::load().active(wall, &self.snapshot.monitor_session);
+        let paused = TemporaryMute::load().active(wall, &self.snapshot.monitor_session);
+        // An hour-long mute ends on its own; keep "Resume alerts" in step.
+        self.mute_menu.resume.set_enabled(paused);
+        crate::taskbar::ALERTS_PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
+        let muted = updated.battery_alerts_muted || paused;
         if muted && !self.alerts_muted {
             if let Some(notifier) = self.notifier.as_mut() {
                 notifier.clear();
@@ -828,7 +892,7 @@ impl TrayApp {
     }
 
     fn update_widget_surfaces(&mut self, readings: &[WidgetReading]) {
-        use crate::taskbar::{displays, with_system_usage};
+        use crate::taskbar::displays;
         let mut taskbar_options = self.settings.widget_options();
         let mut edge_options = self.settings.slider_options();
         let battery = readings_for_display(readings, &self.settings, false);
@@ -839,34 +903,13 @@ impl TrayApp {
         } else {
             Vec::new()
         };
-        let sample = if is_independent {
-            taskbar_options.taskbar
-                && active_displays.iter().any(|d| {
-                    let p = self.settings.display_settings_for(&d.id, d.primary);
-                    p.taskbar && p.system_usage
-                })
-        } else {
-            taskbar_options.taskbar && taskbar_options.system_usage
-        };
-        if sample {
-            self.system_values = self.system_usage.sample(Instant::now());
-        } else {
-            self.system_usage = Default::default();
-            self.system_values = [None; 3];
-        }
-        self.fallback_system_usage = false;
         self.tray_fallback = false;
         if is_independent {
             taskbar_options.taskbar = false;
             edge_options.edge = false;
         }
         if let Some(widget) = self.widget.as_mut() {
-            let values = if !is_independent && taskbar_options.system_usage {
-                with_system_usage(battery.clone(), self.system_values)
-            } else {
-                battery.clone()
-            };
-            widget.update(values, taskbar_options);
+            widget.update(battery.clone(), taskbar_options);
             self.tray_fallback = !is_independent && widget.fallback_active();
         } else {
             self.tray_fallback = !is_independent && taskbar_options.taskbar;
@@ -876,7 +919,6 @@ impl TrayApp {
         }
         if !is_independent {
             self.display_widgets.clear();
-            self.fallback_system_usage = self.tray_fallback && taskbar_options.system_usage;
         } else {
             let base = self.settings.widget_options();
             let edge_base = self.settings.slider_options();
@@ -916,8 +958,6 @@ impl TrayApp {
                     });
                     let values = if is_edge {
                         edge.clone()
-                    } else if options.system_usage {
-                        with_system_usage(battery.clone(), self.system_values)
                     } else {
                         battery.clone()
                     };
@@ -930,7 +970,6 @@ impl TrayApp {
                     };
                     if !is_edge && fallback {
                         self.tray_fallback = true;
-                        self.fallback_system_usage |= options.system_usage;
                     }
                 }
             }
@@ -1039,19 +1078,12 @@ impl TrayApp {
         let light = crate::taskbar::light_taskbar();
         let palette = Palette::for_theme(light);
         // Leave a bounded number of native icons even if a machine has many peripherals.
-        let readings = if self.fallback_system_usage {
-            crate::taskbar::with_system_usage(readings, self.system_values)
-        } else {
-            readings
-        };
         let readings = readings.into_iter().take(24).collect::<Vec<_>>();
         self.fallback_icons
             .retain(|id, _| readings.iter().any(|r| &r.id == id));
         for reading in readings {
             let level = (!reading.unavailable).then_some(reading.level);
-            let colour = if reading.metric.is_some() {
-                palette.accent
-            } else if reading.stale || reading.unavailable {
+            let colour = if reading.stale || reading.unavailable {
                 palette.muted
             } else {
                 palette.battery_colour(
@@ -1281,6 +1313,7 @@ impl ApplicationHandler<Event> for TrayApp {
                 }
             }
             Event::DisplayWidget(_, _) => {}
+            Event::Widget(WidgetEvent::Mute(choice)) => self.mute_from_menu(choice),
             Event::Widget(WidgetEvent::Exit) => self.exit(event_loop),
             Event::Widget(WidgetEvent::Suspend) => self.suspend_devices(),
             Event::Widget(WidgetEvent::Resume) => {
@@ -1458,9 +1491,7 @@ impl ApplicationHandler<Event> for TrayApp {
         let now = Instant::now();
         if now >= self.next_settings {
             self.refresh_settings(now);
-            if !self.suspended
-                && (self.settings.independent_displays || self.settings.taskbar_system_usage)
-            {
+            if !self.suspended && self.settings.independent_displays {
                 let readings = widget_readings(&self.settings, &self.snapshot, unix_now());
                 self.update_widget_surfaces(&readings);
             }

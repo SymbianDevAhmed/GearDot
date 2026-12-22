@@ -37,11 +37,11 @@ The [device registry](device-registry.md) lists every catalogued USB ID with its
 
 These implementations are based on the listed HID or Bluetooth protocols. Individual hardware and firmware revisions still require verification. The LAMZU reader on `373E` and `37B0` retries slow feature replies and preserves the explicit receiver sleep status. The bundled HeadsetControl fallback includes the BlackShark V2 Pro PlayStation model on `1532:1014`, subject to a valid numeric battery report.
 
-**Controls → HID battery calibration** verifies a direct percentage field on a vendor-defined HID input collection. Enter a percentage from the device or its official app and record a second sample after the battery changes by at least five percentage points. GearDot saves a local calibration only when both samples point to one field in the same collection and report. The monitor also requires repeat reports before displaying a calibrated percentage. Charge state remains unavailable for these readings.
+**Diagnostics → HID battery calibration (advanced)** verifies a direct percentage field on a vendor-defined HID input collection. Enter a percentage from the device or its official app and record a second sample after the battery changes by at least five percentage points. GearDot saves a local calibration only when both samples point to one field in the same collection and report. The monitor also requires repeat reports before displaying a calibrated percentage. Charge state remains unavailable for these readings.
 
 When connection types share a Windows device container, GearDot can use one card and prefer the connection with a current battery reading. A shared model name across USB, a receiver and Bluetooth is insufficient to join the cards. Manual linking remains useful when Windows assigns different device containers.
 
-**Controls → Display settings** enables separate taskbar and edge slider settings for each display. **Settings → Taskbar indicator** controls CPU, GPU and RAM readings in single-display mode. In independent mode, set system readings for each display. Windows controls the location of native notification-area icons when the indicator falls back to them.
+**Settings → Display settings** enables separate taskbar and edge slider settings for each display. Windows controls the location of native notification-area icons when the indicator falls back to them.
 
 ## Controllers
 

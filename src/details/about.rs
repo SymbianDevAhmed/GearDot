@@ -8,84 +8,75 @@ impl DetailsCard {
         let muted = colour(palette.muted);
         let accent = colour(palette.accent);
         let surface = colour(palette.surface);
-        let section = |title| heading(title).size(SECTION_TITLE_SIZE).color(accent);
+        let edition = if is_portable() {
+            "Portable"
+        } else {
+            "Installed"
+        };
 
         ui.label(heading("About GearDot"));
         ui.add_space(8.0);
-        egui::Frame::new().fill(surface).corner_radius(15).inner_margin(14).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(texture) = &self.icon_texture {
-                    ui.image((texture.id(), Vec2::splat(54.0)));
-                }
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.label(heading("GearDot").color(accent));
-                    ui.label(egui::RichText::new("Peripheral battery monitor").size(BODY_SIZE).color(muted));
-                });
-            });
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("See your connected devices and their available battery levels from the Windows tray.").size(BODY_SIZE));
-        });
-
-        ui.add_space(13.0);
-        ui.label(section("App information"));
+        // Name, version, edition, purpose and links in one card.
         egui::Frame::new()
             .fill(surface)
-            .corner_radius(13)
-            .inner_margin(13)
+            .corner_radius(15)
+            .inner_margin(14)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                let edition = if is_portable() {
-                    "Portable"
-                } else {
-                    "Installed / standalone"
-                };
-                for (label, value) in [
-                    ("Version", env!("CARGO_PKG_VERSION")),
-                    ("Platform", "Windows x64"),
-                    ("Edition", edition),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(label).size(BODY_SIZE).color(muted));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(value)
-                                    .size(BODY_SIZE)
-                                    .family(heading_family()),
-                            );
-                        });
+                ui.horizontal(|ui| {
+                    if let Some(texture) = &self.icon_texture {
+                        ui.image((texture.id(), Vec2::splat(54.0)));
+                    }
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.label(heading("GearDot").color(accent));
+                        ui.label(
+                            egui::RichText::new("Peripheral battery monitor")
+                                .size(BODY_SIZE)
+                                .color(muted),
+                        );
                     });
-                }
+                });
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Battery levels for your devices, in the taskbar or tray.")
+                        .size(BODY_SIZE),
+                );
+                ui.add_space(4.0);
+                // Version and edition sit below the description, clear of the logo.
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Version {} · {edition}",
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .size(BODY_SIZE)
+                    .color(muted),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to(
+                        egui::RichText::new("Documentation").size(BODY_SIZE),
+                        PROJECT_URL,
+                    );
+                    ui.label(egui::RichText::new("·").color(muted));
+                    ui.hyperlink_to(
+                        egui::RichText::new("All releases").size(BODY_SIZE),
+                        format!("{PROJECT_URL}/releases"),
+                    );
+                });
             });
 
         ui.add_space(13.0);
-        ui.label(section("Project links"));
-        ui.horizontal_wrapped(|ui| {
-            ui.hyperlink_to(
-                egui::RichText::new("Documentation").size(BODY_SIZE),
-                PROJECT_URL,
-            );
-            ui.label(egui::RichText::new("·").color(muted));
-            ui.hyperlink_to(
-                egui::RichText::new("All releases").size(BODY_SIZE),
-                format!("{PROJECT_URL}/releases"),
-            );
-        });
-
-        ui.add_space(13.0);
-        ui.label(section("Updates"));
+        ui.label(heading("Updates").size(SECTION_TITLE_SIZE).color(accent));
         self.update_status(ui, palette);
 
         ui.add_space(13.0);
         ui.label(
-            egui::RichText::new("Unofficial project; not affiliated with Logitech, VXE or ATK.")
+            egui::RichText::new("Independent project. Brand names belong to their owners.")
                 .size(CAPTION_SIZE)
                 .color(muted),
         );
-        ui.add_space(5.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                egui::RichText::new("© 2026 Ahmed Gaber")
+                egui::RichText::new("© 2026 Ahmed Gaber ·")
                     .size(BODY_SIZE)
                     .family(heading_family()),
             );
@@ -105,13 +96,10 @@ impl DetailsCard {
                 Ok(result) => {
                     self.update_request = None;
                     self.update_feedback = match result {
+                        // The status row already shows the result; only failures need a message.
                         Ok(state) => {
-                            let found = state.available(current).map(str::to_owned);
                             self.update_state = state;
-                            Some(match found {
-                                Some(version) => (true, format!("GearDot {version} is available.")),
-                                None => (true, "GearDot is up to date.".into()),
-                            })
+                            None
                         }
                         Err(_) => Some((
                             false,
@@ -140,47 +128,53 @@ impl DetailsCard {
                         egui::RichText::new("Download the new version").size(BODY_SIZE),
                         update::LATEST_RELEASE_PAGE,
                     );
-                } else if self.update_state.checked_at != 0 {
-                    ui.label(
-                        egui::RichText::new(format!("Version {current} is the latest."))
-                            .size(BODY_SIZE)
-                            .color(muted),
-                    );
                 }
+                // One row: when GearDot last looked, and a button to look now.
+                ui.horizontal(|ui| {
+                    let checked =
+                        update::last_checked_label(self.update_state.checked_at, unix_now());
+                    let status = if self.update_state.checked_at != 0
+                        && self.update_state.available(current).is_none()
+                    {
+                        format!("Up to date · {checked}")
+                    } else {
+                        checked
+                    };
+                    ui.label(egui::RichText::new(status).size(BODY_SIZE).color(muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let checking = self.update_request.is_some();
+                        if ui
+                            .add_enabled(!checking, egui::Button::new("Check now"))
+                            .on_hover_text(
+                                "GearDot only asks GitHub for the latest version number.",
+                            )
+                            .clicked()
+                        {
+                            let (sender, receiver) = std::sync::mpsc::channel();
+                            let now = unix_now();
+                            std::thread::spawn(move || {
+                                let _ = sender.send(crate::update_check::check_and_record(now));
+                            });
+                            self.update_request = Some(receiver);
+                            self.update_feedback = None;
+                        }
+                        if checking {
+                            ui.spinner();
+                        }
+                    });
+                });
                 // Saved at once: this page has no Save button.
                 if setting_check(
                     ui,
                     &mut self.settings.check_for_updates,
-                    "Check for updates once a day",
+                    "Check automatically",
+                    "Once a day. GearDot only asks GitHub for the latest version number.",
                 )
                 .changed()
                 {
                     self.save_settings();
                 }
-                ui.horizontal(|ui| {
-                    let checking = self.update_request.is_some();
-                    if ui
-                        .add_enabled(!checking, egui::Button::new("Check now"))
-                        .clicked()
-                    {
-                        let (sender, receiver) = std::sync::mpsc::channel();
-                        let now = unix_now();
-                        std::thread::spawn(move || {
-                            let _ = sender.send(crate::update_check::check_and_record(now));
-                        });
-                        self.update_request = Some(receiver);
-                        self.update_feedback = None;
-                    }
-                    if checking {
-                        ui.spinner();
-                    }
-                });
                 self.show_feedback(ui, &self.update_feedback);
-                ui.label(
-                    egui::RichText::new("GearDot only asks GitHub for the latest version number.")
-                        .size(CAPTION_SIZE)
-                        .color(muted),
-                );
             });
     }
 }

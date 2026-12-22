@@ -119,11 +119,6 @@ impl DetailsCard {
         if options.edge && !selected.is_empty() {
             let palette = self.palette(ui);
             let now = Instant::now();
-            if action_button(ui, "Play animation", false).clicked() {
-                self.edge_preview_motion = EdgeMotion::default();
-                self.edge_preview_started = Some(now);
-                self.edge_preview_device = None;
-            }
             let timing = options.edge_timing;
             let demo_duration = Duration::from_millis(
                 u64::from(
@@ -287,39 +282,51 @@ impl DetailsCard {
         if is_portable() {
             updated.start_with_windows = false;
         }
+        // Saves happen on every change, so Windows startup is only touched when it changes.
+        let startup_changed = updated.start_with_windows != self.original.start_with_windows;
         let before = runtime::startup_enabled().unwrap_or(self.original.start_with_windows);
-        match runtime::set_startup(updated.start_with_windows) {
-            Ok(()) => match updated.save() {
-                Ok(()) => {
-                    if updated.battery_alerts_muted {
-                        if let Some(notifier) = self.notifier.as_mut() {
-                            notifier.clear();
-                        }
-                    }
-                    self.original = updated.clone();
-                    self.settings = updated;
-                    self.messages[self.page as usize] =
-                        (self.page == Page::Backup).then(|| (true, "Backup applied.".into()));
-                    let _ = Log::Ui.event("settings", "Settings saved");
-                }
-                Err(error) => {
-                    let rollback = runtime::set_startup(before);
-                    self.messages[self.page as usize] = Some((
-                        false,
-                        format!(
-                            "Could not save settings: {error}{}",
-                            if rollback.is_err() {
-                                " (startup change could not be reverted)"
-                            } else {
-                                ""
-                            }
-                        ),
-                    ));
-                }
-            },
-            Err(error) => {
+        if startup_changed {
+            if let Err(error) = runtime::set_startup(updated.start_with_windows) {
+                self.settings.start_with_windows = self.original.start_with_windows;
                 self.messages[self.page as usize] =
-                    Some((false, format!("Could not change startup: {error}")))
+                    Some((false, format!("Could not change startup: {error}")));
+                return;
+            }
+        }
+        match updated.save() {
+            Ok(()) => {
+                if updated.battery_alerts_muted {
+                    if let Some(notifier) = self.notifier.as_mut() {
+                        notifier.clear();
+                    }
+                }
+                self.original = updated.clone();
+                self.settings = updated;
+                // A success message (such as "Defaults restored.") stays; an old error goes.
+                if matches!(self.messages[self.page as usize], Some((false, _))) {
+                    self.messages[self.page as usize] = None;
+                }
+                let _ = Log::Ui.event("settings", "Settings saved");
+            }
+            Err(error) => {
+                let rollback = if startup_changed {
+                    runtime::set_startup(before)
+                } else {
+                    Ok(())
+                };
+                // Go back to what is saved, so the failed change is not retried every frame.
+                self.settings = self.original.clone();
+                self.messages[self.page as usize] = Some((
+                    false,
+                    format!(
+                        "Could not save settings: {error}{}",
+                        if rollback.is_err() {
+                            " (startup change could not be reverted)"
+                        } else {
+                            ""
+                        }
+                    ),
+                ));
             }
         }
     }
@@ -329,22 +336,11 @@ impl DetailsCard {
             ui.label(heading("Settings"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(
-                        self.settings != self.original,
-                        egui::Button::new(
-                            egui::RichText::new("Save settings").family(heading_family()),
-                        ),
-                    )
+                    .button("Restore defaults")
+                    .on_hover_text("Asks first. Start with Windows, HID calibrations and linked devices are kept.")
                     .clicked()
                 {
-                    self.save_settings();
-                }
-                if ui.button("Restore defaults").clicked() {
-                    self.settings = Settings::default();
-                    self.messages[self.page as usize] = Some((
-                        true,
-                        "Defaults loaded. Click Save settings to apply.".into(),
-                    ));
+                    self.confirm_defaults = true;
                 }
             });
         });
@@ -368,7 +364,7 @@ impl DetailsCard {
 
         settings_panel(ui, |ui| {
             ui.label(heading("Appearance").size(SECTION_TITLE_SIZE));
-            setting_row(ui, "Theme", |ui, label| {
+            setting_row(ui, "Theme", "", |ui, label| {
                 egui::ComboBox::from_id_salt("theme")
                     .width(110.0)
                     .selected_text(self.settings.visual_theme.label())
@@ -388,7 +384,7 @@ impl DetailsCard {
                 self.settings.visual_theme,
                 VisualTheme::Ion | VisualTheme::Glass
             ) {
-                setting_row(ui, "Colour mode", |ui, label| {
+                setting_row(ui, "Colour mode", "Light or dark.", |ui, label| {
                     egui::ComboBox::from_id_salt("theme-mode")
                         .width(110.0)
                         .selected_text(self.settings.theme.label())
@@ -402,17 +398,22 @@ impl DetailsCard {
                 });
             }
             let mut transparency = self.settings.current_theme_transparency();
-            setting_row(ui, "Transparency", |ui, label| {
-                if ui
-                    .add(egui::Slider::new(&mut transparency, 0..=85).suffix("%"))
-                    .labelled_by(label)
-                    .changed()
-                {
-                    self.settings
-                        .theme_transparency
-                        .insert(self.settings.visual_theme, transparency);
-                }
-            });
+            setting_row(
+                ui,
+                "Transparency",
+                "How much of the desktop shows through the window.",
+                |ui, label| {
+                    if ui
+                        .add(egui::Slider::new(&mut transparency, 0..=85).suffix("%"))
+                        .labelled_by(label)
+                        .changed()
+                    {
+                        self.settings
+                            .theme_transparency
+                            .insert(self.settings.visual_theme, transparency);
+                    }
+                },
+            );
             if transparency > 0
                 && self.settings.visual_theme == VisualTheme::Glass
                 && !self.glass_active
@@ -424,34 +425,40 @@ impl DetailsCard {
                         .weak(),
                 );
             }
-            setting_row(ui, "Devices background", |ui, _| {
-                if ui
-                    .button("Choose image…")
-                    .on_hover_text("Choose a background image for Devices")
-                    .clicked()
-                {
-                    match background::choose(frame) {
-                        Ok(Some(id)) => {
-                            self.settings.devices_background = Some(id);
-                            self.messages[self.page as usize] = None;
-                            ui.ctx().request_repaint();
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            self.messages[self.page as usize] = Some((false, error.to_string()))
+            setting_row(
+                ui,
+                "Background",
+                "An image behind the Devices page.",
+                |ui, _| {
+                    if ui
+                        .button("Choose image…")
+                        .on_hover_text("Choose a background image for Devices")
+                        .clicked()
+                    {
+                        match background::choose(frame) {
+                            Ok(Some(id)) => {
+                                self.settings.devices_background = Some(id);
+                                self.messages[self.page as usize] = None;
+                                ui.ctx().request_repaint();
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                self.messages[self.page as usize] = Some((false, error.to_string()))
+                            }
                         }
                     }
-                }
-                if self.settings.devices_background.is_some() && ui.button("Remove").clicked() {
-                    self.settings.devices_background = None;
-                    self.messages[self.page as usize] = None;
-                    ui.ctx().request_repaint();
-                }
-            });
+                    if self.settings.devices_background.is_some() && ui.button("Remove").clicked() {
+                        self.settings.devices_background = None;
+                        self.messages[self.page as usize] = None;
+                        ui.ctx().request_repaint();
+                    }
+                },
+            );
             if self.settings.devices_background.is_some() {
                 setting_slider(
                     ui,
                     "Image opacity",
+                    "How strongly the background image shows.",
                     egui::Slider::new(&mut self.settings.background_opacity, 0..=100).suffix("%"),
                 );
                 if let Some(texture) = &self.background_texture {
@@ -479,27 +486,20 @@ impl DetailsCard {
                     &mut columns[0],
                     &mut self.settings.compact_device_cards,
                     "Compact cards",
-                )
-                .on_hover_text("Use less space between details on each device card.");
+                    "Less space on each device card.",
+                );
                 check(
                     &mut columns[0],
                     &mut self.settings.reduce_motion,
                     "Reduce motion",
+                    "Turn off animations in GearDot.",
                 );
                 check(
                     &mut columns[1],
                     &mut self.settings.show_last_battery,
-                    "Last known battery",
-                )
-                .on_hover_text(
-                    "Show the last known battery level when a fresh reading is unavailable.",
+                    "Last reading",
+                    "Keep showing the last reading while a device is not reporting.",
                 );
-                check(
-                    &mut columns[1],
-                    &mut self.settings.show_system_usage,
-                    "System usage",
-                )
-                .on_hover_text("Show CPU, GPU and RAM in Devices.");
             });
         });
         settings_panel(ui, |ui| {
@@ -510,16 +510,29 @@ impl DetailsCard {
             ui.horizontal(|ui| {
                 ui.add_enabled(
                     !is_portable(),
-                    CheckControl::new(&mut self.settings.start_with_windows, "Start with Windows"),
+                    CheckControl::new(&mut self.settings.start_with_windows, "Start with Windows")
+                        .hint("Open GearDot when you sign in to Windows."),
                 )
                 .on_disabled_hover_text("Available in the installed edition.");
             });
-            setting_row(ui, "Refresh interval", |ui, label| {
-                ui.add(
-                    egui::Slider::new(&mut self.settings.refresh_seconds, 15..=300).suffix(" s"),
-                )
-                .labelled_by(label);
-            });
+            setting_row(
+                ui,
+                "Refresh every",
+                "How often GearDot reads battery levels.",
+                |ui, label| {
+                    ui.add(
+                        egui::Slider::new(&mut self.settings.refresh_seconds, 15..=300)
+                            .suffix(" s"),
+                    )
+                    .labelled_by(label);
+                },
+            );
+            check(
+                ui,
+                &mut self.settings.battery_history,
+                "Battery history",
+                "Keeps up to 7 days of readings on this PC. Needed for the time left on cards and the history graph.",
+            );
         });
         settings_group(ui, "Device profiles", |ui| {
             let cards = self.device_cards(self.palette(ui), &current_snapshot(), unix_now());
@@ -540,24 +553,38 @@ impl DetailsCard {
                             .small()
                             .weak(),
                         );
+                        // Devices are hidden from their card menu; this is the way back.
+                        let shown = self.settings.profile_visible(&identity);
+                        if !shown {
+                            ui.weak("Hidden from Devices, the taskbar and the slider.");
+                            if button_row(
+                                ui,
+                                [("Show device", "Show this device everywhere again.", true)],
+                            )
+                            .is_some()
+                            {
+                                self.settings.set_profile_visible(&identity, true);
+                            }
+                        }
                         let placement_id = self.settings.linked_profile(&identity).to_owned();
                         let mut placement = self.settings.placement(&placement_id);
                         let original_placement = placement;
-                        setting_check(ui, &mut placement.devices, "Show in Devices");
                         let has_battery = card.level.is_some();
-                        let mut taskbar = placement.taskbar.unwrap_or(has_battery);
-                        let mut edge = placement.edge.unwrap_or(has_battery);
-                        if setting_check(ui, &mut taskbar, "Show on taskbar indicator").changed() {
-                            placement.taskbar = Some(taskbar);
-                        }
-                        if setting_check(ui, &mut edge, "Show in edge slider").changed() {
-                            placement.edge = Some(edge);
-                        }
-                        setting_check(ui, &mut placement.pinned, "Pin to top");
+                        ui.add_enabled_ui(shown, |ui| {
+                            let mut taskbar = placement.taskbar.unwrap_or(has_battery);
+                            let mut edge = placement.edge.unwrap_or(has_battery);
+                            if setting_check(ui, &mut taskbar, "Show on taskbar", "Include this device in the taskbar indicator.").changed() {
+                                placement.taskbar = Some(taskbar);
+                            }
+                            if setting_check(ui, &mut edge, "Show in slider", "Include this device in the screen-edge slider.").changed() {
+                                placement.edge = Some(edge);
+                            }
+                        });
                         use wireless_battery_monitor::preferences::{Accent, InputKind};
                         setting_combo(
                             ui,
-                            "Device icon",
+                            "Icon",
+                            "The picture shown for this device.",
                             placement
                                 .icon
                                 .map_or("Automatic", |kind| DeviceGlyph::for_input(kind).label()),
@@ -580,7 +607,8 @@ impl DetailsCard {
                         );
                         setting_combo(
                             ui,
-                            "Icon colour",
+                            "Colour",
+                            "The colour of this device's icon.",
                             placement.icon_accent.map_or("Default", Accent::label),
                             |ui| {
                                 ui.selectable_value(&mut placement.icon_accent, None, "Default");
@@ -601,50 +629,37 @@ impl DetailsCard {
                                 if kind == DeviceKind::Mouse {
                                     use wireless_battery_monitor::preferences::MadRVariant;
                                     let variant = &mut self.settings.mad_r_variant;
-                                    setting_combo(ui, "Mouse model", variant.label(), |ui| {
-                                        for model in MadRVariant::ALL {
-                                            ui.selectable_value(variant, model, model.label());
-                                        }
-                                    });
-                                }
-                                let (visible, name) = match kind {
-                                    DeviceKind::Headset => (
-                                        &mut self.settings.show_headset,
-                                        &mut self.settings.headset_name,
-                                    ),
-                                    DeviceKind::Mouse => (
-                                        &mut self.settings.show_mouse,
-                                        &mut self.settings.mouse_name,
-                                    ),
-                                };
-                                setting_check(ui, visible, "Show device");
-                                setting_row(ui, "Display name", |ui, label| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(name)
-                                            .hint_text("Automatic")
-                                            .desired_width(145.0)
-                                            .char_limit(30),
-                                    )
-                                    .labelled_by(label);
-                                });
-                                let profile = &mut self.settings.profiles[kind.index()];
-                                setting_check(ui, &mut profile.custom, "Custom battery settings");
-                                ui.add_enabled_ui(profile.custom, |ui| {
-                                    setting_slider(
+                                    setting_combo(
                                         ui,
-                                        "Refresh",
-                                        egui::Slider::new(&mut profile.refresh_seconds, 15..=300)
-                                            .suffix(" s"),
+                                        "Model",
+                                        "Pick your MAD R model so the battery reading matches.",
+                                        variant.label(),
+                                        |ui| {
+                                            for model in MadRVariant::ALL {
+                                                ui.selectable_value(variant, model, model.label());
+                                            }
+                                        },
                                     );
+                                }
+                                let profile = &mut self.settings.profiles[kind.index()];
+                                setting_check(
+                                    ui,
+                                    &mut profile.custom,
+                                    "Custom alerts",
+                                    "Use different alerts for this device.",
+                                );
+                                ui.add_enabled_ui(profile.custom, |ui| {
                                     setting_check(
                                         ui,
                                         &mut profile.low_notifications,
-                                        "Low battery alert",
+                                        "Low battery",
+                                        "Alert when this device's battery is low.",
                                     );
                                     ui.add_enabled_ui(profile.low_notifications, |ui| {
                                         setting_slider(
                                             ui,
-                                            "Low threshold",
+                                            "Threshold",
+                                            "Alert at this level or below.",
                                             egui::Slider::new(&mut profile.low_threshold, 5..=50)
                                                 .suffix("%"),
                                         )
@@ -653,7 +668,8 @@ impl DetailsCard {
                                         setting_check(
                                             ui,
                                             &mut profile.full_notifications,
-                                            "Full battery alert",
+                                            "Fully charged",
+                                            "Alert when this device finishes charging.",
                                         );
                                     }
                                 });
@@ -666,18 +682,14 @@ impl DetailsCard {
                                     .cloned()
                                     .unwrap_or_default();
                                 let mut edited = original.clone();
-                                setting_check(ui, &mut edited.visible, "Show device");
-                                setting_row(ui, "Display name", |ui, label| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut edited.name)
-                                            .hint_text("Automatic")
-                                            .desired_width(145.0)
-                                            .char_limit(30),
-                                    )
-                                    .labelled_by(label);
-                                });
                                 let mut custom = edited.alerts.is_some();
-                                if setting_check(ui, &mut custom, "Custom battery alerts").changed()
+                                if setting_check(
+                                    ui,
+                                    &mut custom,
+                                    "Custom alerts",
+                                    "Use different alerts for this device.",
+                                )
+                                .changed()
                                 {
                                     edited.alerts =
                                         custom.then(|| self.settings.default_profile().into());
@@ -686,20 +698,22 @@ impl DetailsCard {
                                     setting_check(
                                         ui,
                                         &mut alerts.low_notifications,
-                                        "Low battery alert",
+                                        "Low battery",
+                                        "Alert when this device's battery is low.",
                                     );
                                     setting_slider(
                                         ui,
-                                        "Low threshold",
+                                        "Threshold",
+                                        "Alert at this level or below.",
                                         egui::Slider::new(&mut alerts.low_threshold, 5..=50)
                                             .suffix("%"),
                                     );
                                     setting_check(
                                         ui,
                                         &mut alerts.full_notifications,
-                                        "Full battery alert",
-                                    )
-                                    .on_hover_text("Requires a device that reports charging.");
+                                        "Fully charged",
+                                        "Alert when this device finishes charging. Needs a device that reports charging.",
+                                    );
                                 }
                                 if edited != original {
                                     self.settings.detected_profiles.insert(id, edited);
@@ -713,41 +727,48 @@ impl DetailsCard {
             setting_check(
                 ui,
                 &mut self.settings.taskbar_widget,
-                "Enable taskbar indicators",
+                "Show indicator",
+                "Show battery levels on the Windows taskbar.",
             );
-            if self.settings.independent_displays {
-                ui.weak("Change individual layouts and system readings under Controls → Display settings.");
-                return;
+            // Layout, size and readings are per display in independent mode; the options
+            // below that stay global (grouping, tray icon, animation) are always shown.
+            let independent = self.settings.independent_displays;
+            if independent {
+                ui.weak("Set for each display under Display settings.");
+            } else {
+                setting_combo(
+                    ui,
+                    "Layout",
+                    "How the readings are arranged on the taskbar.",
+                    self.settings.taskbar_mode.label(),
+                    |ui| {
+                        for mode in wireless_battery_monitor::preferences::TaskbarMode::ALL {
+                            ui.selectable_value(
+                                &mut self.settings.taskbar_mode,
+                                mode,
+                                mode.label(),
+                            );
+                        }
+                    },
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.connection_icons,
+                    "Connection icons",
+                    "Show how each device is connected: USB, Bluetooth or receiver.",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.taskbar_background,
+                    "Background",
+                    "Draw a background behind the readings.",
+                );
             }
             setting_check(
                 ui,
-                &mut self.settings.taskbar_system_usage,
-                "Show CPU, GPU and RAM on the taskbar",
-            );
-            setting_combo(
-                ui,
-                "Taskbar layout",
-                self.settings.taskbar_mode.label(),
-                |ui| {
-                    for mode in wireless_battery_monitor::preferences::TaskbarMode::ALL {
-                        ui.selectable_value(&mut self.settings.taskbar_mode, mode, mode.label());
-                    }
-                },
-            );
-            setting_check(
-                ui,
-                &mut self.settings.connection_icons,
-                "Show connection icons on the taskbar",
-            );
-            setting_check(
-                ui,
                 &mut self.settings.taskbar_group_by_type,
-                "Show one icon per device type (hover to see each device)",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.taskbar_background,
-                "Show background behind taskbar battery readings",
+                "One icon per type",
+                "Group devices of the same type into one icon. Hover it to see each device.",
             );
             let readings =
                 taskbar::widget_readings(&self.settings, &current_snapshot(), unix_now());
@@ -762,169 +783,182 @@ impl DetailsCard {
                             .map(|reading| reading.name.as_str())
                             .unwrap_or("Selected device unavailable")
                     });
-            setting_combo(ui, "Tray icon battery", selected_name.to_owned(), |ui| {
-                ui.selectable_value(&mut self.settings.tray_device, None, "Lowest battery");
-                for reading in readings.iter().filter(|reading| !reading.unavailable) {
-                    ui.selectable_value(
-                        &mut self.settings.tray_device,
-                        Some(reading.id.clone()),
-                        &reading.name,
-                    );
-                }
+            setting_combo(
+                ui,
+                "Tray icon",
+                "Which device the GearDot icon next to the clock shows.",
+                selected_name.to_owned(),
+                |ui| {
+                    ui.selectable_value(&mut self.settings.tray_device, None, "Lowest battery");
+                    for reading in readings.iter().filter(|reading| !reading.unavailable) {
+                        ui.selectable_value(
+                            &mut self.settings.tray_device,
+                            Some(reading.id.clone()),
+                            &reading.name,
+                        );
+                    }
+                },
+            );
+            if !independent {
+                setting_slider(
+                    ui,
+                    "Size",
+                    "",
+                    egui::Slider::new(&mut self.settings.widget_scale, 80..=130).suffix("%"),
+                );
+                monitor_picker(
+                    ui,
+                    "Display",
+                    "Which display's taskbar shows the indicator.",
+                    &mut self.settings.monitor_slot,
+                );
+                setting_slider(
+                    ui,
+                    "Offset",
+                    "Distance from the left end of the taskbar.",
+                    egui::Slider::new(&mut self.settings.widget_offset, 0..=240).suffix(" px"),
+                );
+            }
+            let reduce_motion = self.settings.reduce_motion;
+            ui.add_enabled_ui(!reduce_motion, |ui| {
+                setting_check(
+                    ui,
+                    &mut self.settings.animate_charging,
+                    "Charging animation",
+                    "Animate the battery while a device charges.",
+                )
+                .on_disabled_hover_text("Reduce motion is on under Appearance.");
             });
-            setting_slider(
-                ui,
-                "Indicator size",
-                egui::Slider::new(&mut self.settings.widget_scale, 80..=130).suffix("%"),
-            );
-            monitor_picker(ui, "Taskbar display", &mut self.settings.monitor_slot);
-            setting_slider(
-                ui,
-                "Left offset",
-                egui::Slider::new(&mut self.settings.widget_offset, 0..=240).suffix(" px"),
-            );
-            setting_check(
-                ui,
-                &mut self.settings.animate_charging,
-                "Animate charging indicator",
-            );
-            self.widget_preview(ui, &readings, false);
+            if !independent {
+                self.widget_preview(ui, &readings, false);
+            }
         });
         settings_group(ui, "Screen-edge slider", |ui| {
             setting_check(
                 ui,
                 &mut self.settings.edge_widget,
-                "Show screen-edge slider",
+                "Show slider",
+                "A battery bar that slides in from the edge of the screen.",
             );
             let independent = self.settings.independent_displays;
             if independent {
-                ui.weak("Choose the slider placement under Controls → Display settings.");
+                ui.weak("Placed per display under Display settings.");
             }
             let mut slider = self.settings.slider_appearance();
             ui.add_enabled_ui(self.settings.edge_widget, |ui| {
-                setting_combo(ui, "Accent", self.settings.widget_accent.label(), |ui| {
-                    for accent in Accent::ALL {
-                        ui.selectable_value(
-                            &mut self.settings.widget_accent,
-                            accent,
-                            accent.label(),
-                        );
-                    }
-                });
+                setting_combo(
+                    ui,
+                    "Accent",
+                    "The slider's highlight colour.",
+                    self.settings.widget_accent.label(),
+                    |ui| {
+                        for accent in Accent::ALL {
+                            ui.selectable_value(
+                                &mut self.settings.widget_accent,
+                                accent,
+                                accent.label(),
+                            );
+                        }
+                    },
+                );
                 if !independent {
-                    monitor_picker(ui, "Slider display", &mut slider.monitor_slot);
+                    monitor_picker(
+                        ui,
+                        "Display",
+                        "Which display the slider appears on.",
+                        &mut slider.monitor_slot,
+                    );
                     setting_slider(
                         ui,
-                        "Slider size",
+                        "Size",
+                        "",
                         egui::Slider::new(&mut slider.scale, 80..=130).suffix("%"),
                     );
                     setting_side(ui, &mut self.settings.edge_side);
                     setting_slider(
                         ui,
-                        "Position from top",
+                        "Position",
+                        "Distance from the top of the screen.",
                         egui::Slider::new(&mut self.settings.edge_height_percent, 0..=100)
                             .suffix("%"),
                     );
                 }
-                setting_check(ui, &mut slider.animate, "Animate charging indicator");
-                ui.separator();
-                ui.label(heading("Animation").size(SECTION_TITLE_SIZE));
-                let timing = &mut self.settings.edge_timing;
-                setting_slider(
-                    ui,
-                    "Slide duration",
-                    egui::Slider::new(&mut timing.slide_ms, 60..=700).suffix(" ms"),
-                );
-                setting_check(
-                    ui,
-                    &mut timing.replay_fill,
-                    "Animate battery on each opening",
-                );
-                ui.add_enabled_ui(timing.replay_fill, |ui| {
-                    setting_slider(
+                let reduce_motion = self.settings.reduce_motion;
+                ui.add_enabled_ui(!reduce_motion, |ui| {
+                    setting_check(
                         ui,
-                        "Battery fill duration",
-                        egui::Slider::new(&mut timing.fill_ms, 150..=2000).suffix(" ms"),
-                    );
+                        &mut slider.animate,
+                        "Charging animation",
+                        "Animate the battery while a device charges.",
+                    )
+                    .on_disabled_hover_text("Reduce motion is on under Appearance.");
                 });
+                // The other timings were removed in 1.1.0; their defaults suit almost everyone.
                 setting_slider(
                     ui,
                     "Hover delay",
-                    egui::Slider::new(&mut timing.hover_ms, 0..=600).suffix(" ms"),
+                    "How long to point at the edge before the slider opens.",
+                    egui::Slider::new(&mut self.settings.edge_timing.hover_ms, 0..=600)
+                        .suffix(" ms"),
                 );
-                setting_slider(
-                    ui,
-                    "Hide delay",
-                    egui::Slider::new(&mut timing.hide_ms, 0..=1500).suffix(" ms"),
-                );
-                ui.separator();
-                ui.label(heading("Device details on hover").size(SECTION_TITLE_SIZE));
-                setting_slider(
-                    ui,
-                    "Card animation",
-                    egui::Slider::new(&mut timing.detail_ms, 60..=600).suffix(" ms"),
-                );
-                setting_slider(
-                    ui,
-                    "Card hover delay",
-                    egui::Slider::new(&mut timing.detail_delay_ms, 0..=600).suffix(" ms"),
-                );
-                if action_button(ui, "Reset animation timing", false).clicked() {
-                    *timing = EdgeTiming::default();
-                }
-                if self.settings.reduce_motion {
-                    ui.weak("Reduce motion is on. The device card opens immediately.");
-                }
             });
             self.settings.slider_appearance = Some(slider);
             let readings =
                 taskbar::widget_readings(&self.settings, &current_snapshot(), unix_now());
             self.widget_preview(ui, &readings, true);
         });
+        Self::display_settings_panel(ui, &mut self.settings);
         settings_group(ui, "Notifications", |ui| {
-            setting_check(
-                ui,
-                &mut self.settings.battery_alerts_muted,
-                "Mute battery and connection alerts",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.low_notifications,
-                "Notify when battery is low",
-            );
-            ui.add_enabled_ui(self.settings.low_notifications, |ui| {
-                setting_slider(
+            setting_check(ui, &mut self.settings.battery_alerts_muted, "Mute all alerts", "Stops all alerts. For a short pause, right-click the GearDot icon and choose Mute alerts.");
+            // Muting overrides every alert below, so they are greyed out while muted.
+            ui.add_enabled_ui(!self.settings.battery_alerts_muted, |ui| {
+                setting_check(
                     ui,
+                    &mut self.settings.low_notifications,
                     "Low battery",
-                    egui::Slider::new(&mut self.settings.low_threshold, 5..=50).suffix("%"),
-                )
+                    "Alert when a battery is low.",
+                );
+                ui.add_enabled_ui(self.settings.low_notifications, |ui| {
+                    setting_slider(
+                        ui,
+                        "Threshold",
+                        "Alert at this level or below.",
+                        egui::Slider::new(&mut self.settings.low_threshold, 5..=50).suffix("%"),
+                    )
+                });
+                setting_check(
+                    ui,
+                    &mut self.settings.full_notifications,
+                    "Fully charged",
+                    "Alert when a device finishes charging.",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.controller_vibration,
+                    "Controller vibration",
+                    "Vibrate supported Xbox (XInput) controllers when their battery is low.",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.connection_alerts,
+                    "Reconnect alerts",
+                    "Show the battery level when a device reconnects.",
+                );
+                setting_check(
+                    ui,
+                    &mut self.settings.notification_sound,
+                    "Sound",
+                    "Play a sound with alerts. Windows notification settings also apply.",
+                );
             });
-            setting_check(
-                ui,
-                &mut self.settings.full_notifications,
-                "Notify when charging is complete",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.controller_vibration,
-                "Vibrate supported XInput controllers when battery is low",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.connection_alerts,
-                "Show battery when a supported device reconnects",
-            );
-            setting_check(
-                ui,
-                &mut self.settings.notification_sound,
-                "Play notification sound (Windows settings apply)",
-            );
             let muted = self.original.battery_alerts_muted
                 || TemporaryMute::load().active(unix_now(), &current_snapshot().monitor_session);
-            if ui
-                .add_enabled(!muted, egui::Button::new("Test notification"))
-                .clicked()
-            {
+            let hint = if muted {
+                "Alerts are muted. Unmute them to send a test."
+            } else {
+                "Send a sample alert."
+            };
+            if button_row(ui, [("Test notification", hint, !muted)]).is_some() {
                 self.notifier
                     .get_or_insert_with(runtime::Notifier::new)
                     .show(
@@ -941,5 +975,6 @@ impl DetailsCard {
                 ));
             }
         });
+        self.backup_section(ui, frame);
     }
 }

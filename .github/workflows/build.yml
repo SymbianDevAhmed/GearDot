@@ -211,6 +211,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v6
         with:
           name: GearDot-windows-x64
@@ -221,9 +225,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.windows.outputs.version }}
         run: |
+          # The release notes are this version's section of CHANGELOG.md.
+          awk -v heading="## $VERSION " 'index($0, heading) == 1 { found = 1; next } /^## / { if (found) exit } found' CHANGELOG.md > section.md
+          if ! grep -q '[^[:space:]]' section.md; then
+            echo "CHANGELOG.md has no section for $VERSION" >&2
+            exit 1
+          fi
+          {
+            echo "GearDot for Windows x64. Includes the BatteryHub and W.D.B.M device readers, Portable and Installer builds, and corresponding source. Available battery readings vary by device and connection."
+            echo
+            cat section.md
+          } > release-notes.md
           cd dist
           sha256sum -c SHA256SUMS.txt
-          gh release create "geardot-$VERSION" diagnostic.exe GearDot-Portable.zip GearDot-Setup-x64.exe GearDot-Setup-x64.msi GearDot-Source.zip headsetcontrol-4.3.0.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --title "GearDot v$VERSION" --latest --notes "GearDot for Windows x64. Includes the BatteryHub and W.D.B.M device readers, Portable and Installer builds, and corresponding source. Available battery readings vary by device and connection."
+          gh release create "geardot-$VERSION" diagnostic.exe GearDot-Portable.zip GearDot-Setup-x64.exe GearDot-Setup-x64.msi GearDot-Source.zip headsetcontrol-4.3.0.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --title "GearDot v$VERSION" --latest --notes-file ../release-notes.md
 
   prepare:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.prepare_sources && !inputs.publish_release && !inputs.package_private

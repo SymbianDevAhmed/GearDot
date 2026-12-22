@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use wireless_battery_monitor::{
     battery::{Connection, DeviceKind},
     diagnostics::Log,
-    edge_motion::{detail_progress, EdgeMotion, EdgeTiming},
+    edge_motion::{detail_progress, EdgeMotion},
     palette::{Palette, Rgb, VisualTheme},
     preferences::{
         data_dir, device_order, is_portable, live_data_dir, new_monitor_session,
@@ -26,9 +26,9 @@ mod about;
 mod backup;
 mod chrome;
 mod diagnostics;
+mod displays;
 mod earbuds;
 mod overview;
-mod quick_controls;
 mod settings;
 mod widgets;
 
@@ -94,7 +94,6 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         settings,
         messages: Default::default(),
         checks_feedback: None,
-        history_feedback: None,
         export_feedback: None,
         pending_scan: None,
         earbud_request: None,
@@ -108,7 +107,6 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         backdrop: None,
         glass_active: false,
         animations: runtime::animations_enabled(),
-        system_usage: Default::default(),
         motion: None,
         background_id: None,
         background_texture: None,
@@ -117,7 +115,7 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         edge_preview_motion: EdgeMotion::default(),
         edge_preview_started: None,
         edge_preview_device: None,
-        pending_destination: None,
+        confirm_defaults: false,
         rename_device: None,
         link_dialog: None,
         history_dialog: None,
@@ -142,10 +140,8 @@ fn age_label(seconds: u64) -> String {
 enum Page {
     Overview,
     Earbuds,
-    QuickControls,
     Diagnostics,
     Settings,
-    Backup,
     About,
 }
 
@@ -166,7 +162,8 @@ type EarbudRequest = Option<(
 
 struct DetailsCard {
     page: Page,
-    pending_destination: Option<Destination>,
+    /// Restore defaults asks first, because settings save as soon as they change.
+    confirm_defaults: bool,
     rename_device: Option<(ProfileKey, String)>,
     link_dialog: LinkDialog,
     history_dialog: Option<(String, Vec<crate::history::Sample>)>,
@@ -174,7 +171,6 @@ struct DetailsCard {
     settings: Settings,
     messages: [Feedback; Page::About as usize + 1],
     checks_feedback: Feedback,
-    history_feedback: Feedback,
     export_feedback: Feedback,
     pending_scan: Option<(String, Instant)>,
     earbud_request: EarbudRequest,
@@ -188,7 +184,6 @@ struct DetailsCard {
     backdrop: Option<(bool, bool, u8)>,
     glass_active: bool,
     animations: bool,
-    system_usage: crate::system_usage::Sampler,
     motion: Option<WindowMotion>,
     background_id: Option<String>,
     background_texture: Option<egui::TextureHandle>,
@@ -329,7 +324,16 @@ impl HidDiscovery {
                 });
             if let Some(device) = choices.iter().find(|d| Some(&d.id) == self.device.as_ref()) {
                 if rules.contains_key(&device.id) {
-                    if ui.button("Remove calibration").clicked() {
+                    if button_row(
+                        ui,
+                        [(
+                            "Remove calibration",
+                            "Delete the saved calibration for this device.",
+                            true,
+                        )],
+                    )
+                    .is_some()
+                    {
                         change = Some((device.id.clone(), None));
                     }
                     return;
@@ -348,12 +352,26 @@ impl HidDiscovery {
                     .first
                     .as_ref()
                     .is_none_or(|(before, _)| before.abs_diff(self.reference) >= 5);
-                let label = if self.first.is_some() {
-                    "Capture second reading"
+                let capture_hint = "Read the device now and match it to the percentage above.";
+                let (capture, start_over) = if self.first.is_some() {
+                    match button_row(
+                        ui,
+                        [
+                            ("Capture second", capture_hint, ready),
+                            ("Start over", "Forget the first reading.", true),
+                        ],
+                    ) {
+                        Some(0) => (true, false),
+                        Some(_) => (false, true),
+                        None => (false, false),
+                    }
                 } else {
-                    "Capture first reading"
+                    (
+                        button_row(ui, [("Capture first", capture_hint, ready)]).is_some(),
+                        false,
+                    )
                 };
-                if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                if capture {
                     if let Some(ids) = device.usb_ids {
                         let (send, receive) = std::sync::mpsc::channel();
                         match std::thread::Builder::new()
@@ -369,7 +387,7 @@ impl HidDiscovery {
                         }
                     }
                 }
-                if self.first.is_some() && ui.button("Start over").clicked() {
+                if start_over {
                     self.feedback = None;
                     self.clear_capture();
                 }
@@ -421,18 +439,14 @@ struct DeviceCard {
 
 impl DetailsCard {
     fn request_destination(&mut self, destination: Destination, ctx: &egui::Context, now: Instant) {
-        if self.pending_destination.is_some() {
-            return;
-        }
         if matches!(destination, Destination::Page(page) if page == self.page) {
             return;
         }
-        if self.settings != self.original {
-            self.pending_destination = Some(destination);
-            ctx.request_repaint();
-        } else {
-            self.apply_destination(destination, ctx, now);
+        // Normally already saved; this catches a slider still held while leaving.
+        if self.settings != self.original && !self.demo {
+            self.save_settings();
         }
+        self.apply_destination(destination, ctx, now);
     }
 
     fn apply_destination(&mut self, destination: Destination, ctx: &egui::Context, now: Instant) {
@@ -449,39 +463,35 @@ impl DetailsCard {
         }
     }
 
-    fn confirm_settings_changes(&mut self, ctx: &egui::Context, now: Instant) {
-        if self.pending_destination.is_none() {
+    fn confirm_restore_defaults(&mut self, ctx: &egui::Context) {
+        if !self.confirm_defaults {
             return;
         }
-        let modal = egui::Modal::new(egui::Id::new("unsaved-settings")).show(ctx, |ui| {
-            ui.heading("Unsaved settings");
-            ui.label("Save your settings before leaving?");
-            if let Some((false, message)) = &self.messages[self.page as usize] {
-                ui.colored_label(ui.visuals().error_fg_color, message);
+        let modal = egui::Modal::new(egui::Id::new("restore-defaults")).show(ctx, |ui| {
+            ui.set_width(300.0);
+            ui.heading("Restore defaults?");
+            ui.label(
+                "Settings go back to their defaults. Start with Windows, HID calibrations \
+                 and linked devices are kept.",
+            );
+            match button_row(
+                ui,
+                [
+                    ("Restore", "Go back to the default settings.", true),
+                    ("Cancel", "Keep your settings.", true),
+                ],
+            ) {
+                Some(0) => {
+                    self.settings = self.settings.defaults_keeping_device_data();
+                    self.confirm_defaults = false;
+                    self.messages[self.page as usize] = Some((true, "Defaults restored.".into()));
+                }
+                Some(_) => self.confirm_defaults = false,
+                None => {}
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Save changes").clicked() {
-                    self.save_settings();
-                    if self.settings == self.original {
-                        if let Some(destination) = self.pending_destination.take() {
-                            self.apply_destination(destination, ctx, now);
-                        }
-                    }
-                }
-                if ui.button("Discard changes").clicked() {
-                    self.settings = self.original.clone();
-                    self.messages[self.page as usize] = None;
-                    if let Some(destination) = self.pending_destination.take() {
-                        self.apply_destination(destination, ctx, now);
-                    }
-                }
-                if ui.button("Keep editing").clicked() {
-                    self.pending_destination = None;
-                }
-            });
         });
         if modal.should_close() {
-            self.pending_destination = None;
+            self.confirm_defaults = false;
         }
     }
 
@@ -544,9 +554,7 @@ impl eframe::App for DetailsCard {
             return;
         }
         if ctx.input(|input| input.viewport().close_requested())
-            && (self.animations && !self.original.reduce_motion
-                || self.settings != self.original
-                || self.pending_destination.is_some())
+            && (self.animations && !self.original.reduce_motion || self.settings != self.original)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.request_destination(Destination::Close, ctx, now);
@@ -555,7 +563,7 @@ impl eframe::App for DetailsCard {
             && self.rename_device.is_none()
             && self.link_dialog.is_none()
             && self.history_dialog.is_none()
-            && self.pending_destination.is_none()
+            && !self.confirm_defaults
             && ctx.input(|input| input.key_pressed(egui::Key::Escape))
         {
             self.request_destination(Destination::Close, ctx, now);
@@ -723,21 +731,18 @@ impl eframe::App for DetailsCard {
                 if self.demo {
                     return;
                 }
-                for (page, label) in [
-                    (Page::QuickControls, "Controls"),
-                    (Page::Diagnostics, "Diagnostics"),
-                ] {
-                    if navigation_item(ui, palette, page, label, self.page == page) {
-                        self.request_destination(Destination::Page(page), ctx, now);
-                    }
+                if navigation_item(
+                    ui,
+                    palette,
+                    Page::Diagnostics,
+                    "Diagnostics",
+                    self.page == Page::Diagnostics,
+                ) {
+                    self.request_destination(Destination::Page(Page::Diagnostics), ctx, now);
                 }
                 // App pages at the bottom, set apart by a divider.
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    for (page, label) in [
-                        (Page::About, "About"),
-                        (Page::Backup, "Backup"),
-                        (Page::Settings, "Settings"),
-                    ] {
+                    for (page, label) in [(Page::About, "About"), (Page::Settings, "Settings")] {
                         if navigation_item(ui, palette, page, label, self.page == page) {
                             self.request_destination(Destination::Page(page), ctx, now);
                         }
@@ -774,17 +779,22 @@ impl eframe::App for DetailsCard {
                     .show(ui, |ui| match self.page {
                         Page::Overview => self.overview(ui),
                         Page::Earbuds => self.earbuds_page(ui),
-                        Page::QuickControls => self.quick_controls_page(ui),
                         Page::Diagnostics => self.diagnostics_page(ui),
                         Page::Settings => self.settings_page(ui, frame),
-                        Page::Backup => self.backup_page(ui),
                         Page::About => self.about_page(ui),
                     });
             });
         self.show_rename_device(ctx);
         self.show_link_dialog(ctx);
         self.show_history_dialog(ctx);
-        self.confirm_settings_changes(ctx, now);
+        self.confirm_restore_defaults(ctx);
+        // Settings save as soon as they change; a slider saves once it is released.
+        if self.settings != self.original
+            && !self.demo
+            && !ctx.input(|input| input.pointer.any_down())
+        {
+            self.save_settings();
+        }
         if scale != 1.0 {
             let translation = window.center().to_vec2() * (1.0 - scale);
             ctx.transform_layer_shapes(

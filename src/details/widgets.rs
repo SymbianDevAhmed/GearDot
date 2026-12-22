@@ -111,23 +111,86 @@ pub(super) fn settings_panel(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui:
         });
 }
 
+const INFO_SIZE: f32 = 14.0;
+
+/// A small ⓘ beside a short label; pointing at it explains the setting.
+pub(super) fn info_icon(ui: &mut egui::Ui, rect: Rect, id: egui::Id, hint: &str) {
+    // Senses clicks so that a click on the ⓘ stays on it and never changes the setting
+    // underneath; the explanation shows on hover.
+    let response = ui
+        .interact(rect, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::Help);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, hint));
+    let colour = if response.hovered() {
+        ui.visuals().hyperlink_color
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let centre = rect.center();
+    let painter = ui.painter();
+    painter.circle_stroke(centre, 6.0, Stroke::new(1.2_f32, colour));
+    painter.circle_filled(centre + Vec2::new(0.0, -2.6), 0.95, colour);
+    painter.line_segment(
+        [centre + Vec2::new(0.0, -0.6), centre + Vec2::new(0.0, 3.2)],
+        Stroke::new(1.3_f32, colour),
+    );
+    response.on_hover_text(hint);
+}
+
+/// A label, an optional ⓘ with `hint`, and the control on the right.
 pub(super) fn setting_row(
     ui: &mut egui::Ui,
     label: &str,
+    hint: &str,
     control: impl FnOnce(&mut egui::Ui, egui::Id),
-) {
-    ui.horizontal(|ui| {
+) -> egui::Response {
+    let row = ui.horizontal(|ui| {
         let label = ui.label(label);
+        if !hint.is_empty() {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(INFO_SIZE), egui::Sense::hover());
+            info_icon(ui, rect, label.id.with("info"), hint);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             control(ui, label.id);
         });
+        label
     });
+    row.inner.union(row.response)
+}
+
+/// Buttons sharing one row in equal widths. Each is `(label, hover text, enabled)`;
+/// returns the index of the button that was clicked.
+pub(super) fn button_row<const N: usize>(
+    ui: &mut egui::Ui,
+    buttons: [(&str, &str, bool); N],
+) -> Option<usize> {
+    let mut clicked = None;
+    ui.columns(N, |columns| {
+        for (index, (column, (label, hint, enabled))) in columns.iter_mut().zip(buttons).enumerate()
+        {
+            let width = column.available_width();
+            if column
+                .add_enabled(
+                    enabled,
+                    egui::Button::new(label).min_size(Vec2::new(width, 28.0)),
+                )
+                .on_hover_text(hint)
+                .on_disabled_hover_text(hint)
+                .clicked()
+            {
+                clicked = Some(index);
+            }
+        }
+    });
+    clicked
 }
 
 pub(super) struct CheckControl<'a> {
     pub(super) value: &'a mut bool,
     pub(super) label: &'a str,
     pub(super) trailing: bool,
+    /// Shown from a ⓘ after the label when not empty.
+    pub(super) hint: &'a str,
 }
 
 impl<'a> CheckControl<'a> {
@@ -136,23 +199,34 @@ impl<'a> CheckControl<'a> {
             value,
             label,
             trailing: false,
+            hint: "",
         }
+    }
+
+    pub(super) fn hint(mut self, hint: &'a str) -> Self {
+        self.hint = hint;
+        self
     }
 }
 
 impl egui::Widget for CheckControl<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let extra = 24.0;
+        let info = if self.hint.is_empty() {
+            0.0
+        } else {
+            INFO_SIZE + 6.0
+        };
         let text = egui::WidgetText::from(self.label).into_galley(
             ui,
             Some(egui::TextWrapMode::Wrap),
-            (ui.available_width() - extra).max(0.0),
+            (ui.available_width() - extra - info).max(0.0),
             egui::TextStyle::Body,
         );
         let width = if self.trailing {
             ui.available_width()
         } else {
-            text.size().x + extra
+            text.size().x + extra + info
         };
         let height = (text.size().y + 2.0).max(ui.spacing().interact_size.y);
         let (rect, mut response) =
@@ -233,51 +307,85 @@ impl egui::Widget for CheckControl<'_> {
             rect.left() + extra
         };
         let y = rect.center().y - text.size().y * 0.5;
+        let text_width = text.size().x;
         ui.painter()
             .galley(Pos2::new(x, y), text, style.text_color());
+        if !self.hint.is_empty() {
+            // Registered after the checkbox, so it is on top: pointing at it shows the
+            // explanation, and clicking it does not toggle the checkbox.
+            let icon = Rect::from_center_size(
+                Pos2::new(x + text_width + 5.0 + INFO_SIZE * 0.5, rect.center().y),
+                Vec2::splat(INFO_SIZE),
+            );
+            info_icon(ui, icon, response.id.with("info"), self.hint);
+        }
         response
     }
 }
 
-pub(super) fn check(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
-    ui.add(CheckControl::new(value, label))
+pub(super) fn check(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    hint: &str,
+) -> egui::Response {
+    ui.add(CheckControl::new(value, label).hint(hint))
 }
 
-pub(super) fn setting_check(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+pub(super) fn setting_check(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    hint: &str,
+) -> egui::Response {
     ui.add(CheckControl {
         value,
         label,
         trailing: true,
+        hint,
     })
 }
 
 pub(super) fn setting_combo(
     ui: &mut egui::Ui,
     label: &str,
+    hint: &str,
     selected: impl Into<egui::WidgetText>,
     options: impl FnOnce(&mut egui::Ui),
-) {
-    setting_row(ui, label, |ui, text| {
-        egui::ComboBox::from_id_salt(label)
+) -> egui::Response {
+    // Scoped to the group, so short labels such as "Display" can repeat across groups.
+    let id = ui.make_persistent_id(label);
+    setting_row(ui, label, hint, |ui, text| {
+        egui::ComboBox::from_id_salt(id)
             .width(110.0)
             .selected_text(selected)
             .show_ui(ui, options)
             .response
             .labelled_by(text);
-    });
+    })
 }
 
-pub(super) fn setting_slider(ui: &mut egui::Ui, label: &str, slider: egui::Slider<'_>) {
-    setting_row(ui, label, |ui, text| {
+pub(super) fn setting_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    hint: &str,
+    slider: egui::Slider<'_>,
+) -> egui::Response {
+    setting_row(ui, label, hint, |ui, text| {
         ui.add(slider).labelled_by(text);
-    });
+    })
 }
 
 pub(super) fn setting_side(ui: &mut egui::Ui, side: &mut EdgeSide) {
-    setting_row(ui, "Screen edge", |ui, _| {
-        ui.selectable_value(side, EdgeSide::Right, "Right");
-        ui.selectable_value(side, EdgeSide::Left, "Left");
-    });
+    setting_row(
+        ui,
+        "Screen edge",
+        "Which side of the screen the slider opens from.",
+        |ui, _| {
+            ui.selectable_value(side, EdgeSide::Right, "Right");
+            ui.selectable_value(side, EdgeSide::Left, "Left");
+        },
+    );
 }
 
 pub(super) fn settings_group(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
@@ -299,14 +407,14 @@ pub(super) fn action_button(ui: &mut egui::Ui, text: &str, primary: bool) -> egu
     .inner
 }
 
-pub(super) fn monitor_picker(ui: &mut egui::Ui, label: &str, slot: &mut u8) {
+pub(super) fn monitor_picker(ui: &mut egui::Ui, label: &str, hint: &str, slot: &mut u8) {
     let secondary = taskbar::secondary_count();
     let monitor_name = |index| match index {
         0 => "Primary display".to_owned(),
         index if index <= secondary => format!("Secondary display {index}"),
         index => format!("Secondary display {index} (unavailable)"),
     };
-    setting_combo(ui, label, monitor_name(*slot), |ui| {
+    setting_combo(ui, label, hint, monitor_name(*slot), |ui| {
         for index in 0..=secondary {
             ui.selectable_value(slot, index, monitor_name(index));
         }
@@ -662,9 +770,11 @@ pub(super) enum CardAction {
     SetPinned(bool),
     Rename,
     CopyReport,
+    ReportOnGitHub,
     Link,
     Unlink,
     History,
+    Hide,
 }
 
 pub(super) fn paint_pencil(ui: &egui::Ui, response: &egui::Response) {
@@ -899,12 +1009,26 @@ pub(super) fn draw_device_card(
                                         ui,
                                         egui::Button::new("").min_size(Vec2::splat(24.0)),
                                         |ui| {
-                                            if ui.button("Rename device").clicked() {
+                                            if ui.button("Rename").clicked() {
                                                 action = Some(CardAction::Rename);
                                                 ui.close_menu();
                                             }
-                                            if ui.button("Copy device report").clicked() {
+                                            if ui
+                                                .button("Copy report")
+                                                .on_hover_text("Copy this device's diagnostic report.")
+                                                .clicked()
+                                            {
                                                 action = Some(CardAction::CopyReport);
+                                                ui.close_menu();
+                                            }
+                                            if ui
+                                                .button("Report on GitHub…")
+                                                .on_hover_text(
+                                                    "Opens a filled-in device report in your browser",
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(CardAction::ReportOnGitHub);
                                                 ui.close_menu();
                                             }
                                             let link_action = if linked {
@@ -920,6 +1044,16 @@ pub(super) fn draw_device_card(
                                                 && ui.button("Battery history").clicked()
                                             {
                                                 action = Some(CardAction::History);
+                                                ui.close_menu();
+                                            }
+                                            if ui
+                                                .button("Hide device")
+                                                .on_hover_text(
+                                                    "Hide it from Devices, the taskbar and the slider. Show it again from Settings → Device profiles.",
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some(CardAction::Hide);
                                                 ui.close_menu();
                                             }
                                         },
@@ -959,4 +1093,115 @@ pub(super) fn draw_device_card(
             });
         });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    fn card(name: &str, kind: DeviceGlyph, level: Option<u8>) -> DeviceCard {
+        DeviceCard {
+            profile: ProfileKey::Detected(format!("test:{name}")),
+            noise_control: NoiseControl::Unavailable,
+            name: name.into(),
+            kind,
+            level,
+            coarse: None,
+            connection: Connection::Dongle,
+            status: String::new(),
+            earbuds: None,
+            battery_note: None,
+            colour: Color32::WHITE,
+            approximate: false,
+            stale_age: None,
+        }
+    }
+
+    fn options(forecast: Option<&str>, actions: bool) -> CardOptions {
+        CardOptions {
+            actions,
+            linked: false,
+            history_enabled: false,
+            placement: Default::default(),
+            compact: false,
+            reorder: false,
+            forecast: forecast.map(str::to_owned),
+        }
+    }
+
+    /// The first frame installs GearDot's fonts, as the window does at start.
+    fn render(card: DeviceCard, options: impl Fn() -> CardOptions + 'static) -> Harness<'static> {
+        let mut fonts_ready = false;
+        let mut harness = Harness::new_ui(move |ui| {
+            if !fonts_ready {
+                install_typography(ui.ctx());
+                fonts_ready = true;
+                return;
+            }
+            draw_device_card(ui, &card, Palette::for_theme(false), options());
+        });
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn card_shows_name_level_and_connection() {
+        let harness = render(card("VXE MAD R", DeviceGlyph::Mouse, Some(95)), || {
+            options(None, false)
+        });
+        harness.get_by_label("VXE MAD R");
+        harness.get_by_label("95%");
+        harness.get_by_label("Mouse · Dongle");
+    }
+
+    #[test]
+    fn card_adds_the_forecast_after_the_connection() {
+        let harness = render(card("VXE MAD R", DeviceGlyph::Mouse, Some(54)), || {
+            options(Some("About 6 h left"), false)
+        });
+        harness.get_by_label("Mouse · Dongle · About 6 h left");
+    }
+
+    #[test]
+    fn approximate_levels_carry_a_tilde() {
+        let mut estimated = card("Logitech G435", DeviceGlyph::Headset, Some(95));
+        estimated.approximate = true;
+        let harness = render(estimated, || options(None, false));
+        harness.get_by_label("~95%");
+    }
+
+    #[test]
+    fn card_without_a_battery_shows_no_level() {
+        let harness = render(card("Akko Keyboard", DeviceGlyph::Keyboard, None), || {
+            options(None, false)
+        });
+        harness.get_by_label("Akko Keyboard");
+        assert!(harness.query_by_label_contains("%").is_none());
+    }
+
+    #[test]
+    fn card_actions_are_named_for_screen_readers() {
+        let harness = render(card("VXE MAD R", DeviceGlyph::Mouse, Some(95)), || {
+            options(None, true)
+        });
+        harness.get_by_label("Device actions");
+        harness.get_by_label("Pin device");
+    }
+
+    #[test]
+    fn check_control_reports_its_label() {
+        let mut value = false;
+        let mut fonts_ready = false;
+        let mut harness = Harness::new_ui(move |ui| {
+            if !fonts_ready {
+                install_typography(ui.ctx());
+                fonts_ready = true;
+                return;
+            }
+            setting_check(ui, &mut value, "Check for updates once a day", "");
+        });
+        harness.run();
+        harness.get_by_label("Check for updates once a day");
+    }
 }

@@ -216,19 +216,9 @@ impl DetailsCard {
                                             }
                                         });
                                     });
-                            } else {
-                                ui.label(heading("Noise control").size(BODY_SIZE));
-                                let message = if card.noise_control == NoiseControl::NoModes {
-                                    "These earbuds do not support noise control modes."
-                                } else {
-                                    "Noise control is unavailable for this model in GearDot."
-                                };
-                                ui.label(
-                                    egui::RichText::new(message)
-                                        .small()
-                                        .color(colour(palette.muted)),
-                                );
                             }
+                            // Earbuds without noise control show nothing about it, instead of
+                            // the same "not supported" note under every pair.
                             if self
                                 .earbud_request
                                 .as_ref()

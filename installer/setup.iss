@@ -1,7 +1,7 @@
 ; Per-user Windows installer for GearDot.
 ; The release pipeline supplies the version and generated original icon.
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.0"
 #endif
 #ifndef AppIcon
   #error AppIcon must point to the generated .ico file
