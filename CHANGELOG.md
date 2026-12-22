@@ -47,6 +47,7 @@
 ### Fixed
 
 - GearDot no longer needs the Microsoft Visual C++ Redistributable. 1.0.0 could fail to start with a "VCRUNTIME140.dll was not found" message on a PC without it. The runtime is now built into `GearDot.exe` and `diagnostic.exe`.
+- Windows no longer draws an old-style title bar and border around GearDot while a file picker is open.
 - A MAD R reply with an out-of-range voltage no longer ends the read with an error.
 - Battery history is written through a temporary file, so a crash or power loss cannot cut it short.
 - Two CSV exports in the same second no longer overwrite each other.
