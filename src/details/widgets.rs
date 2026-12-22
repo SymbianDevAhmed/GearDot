@@ -115,7 +115,11 @@ const INFO_SIZE: f32 = 14.0;
 
 /// A small ⓘ beside a short label; pointing at it explains the setting.
 pub(super) fn info_icon(ui: &mut egui::Ui, rect: Rect, id: egui::Id, hint: &str) {
-    let response = ui.interact(rect, id, egui::Sense::hover());
+    // Senses clicks so that a click on the ⓘ stays on it and never changes the setting
+    // underneath; the explanation shows on hover.
+    let response = ui
+        .interact(rect, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::Help);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, hint));
     let colour = if response.hovered() {
         ui.visuals().hyperlink_color
@@ -307,8 +311,8 @@ impl egui::Widget for CheckControl<'_> {
         ui.painter()
             .galley(Pos2::new(x, y), text, style.text_color());
         if !self.hint.is_empty() {
-            // Registered after the checkbox, so it gets the pointer for its tooltip;
-            // it only senses hover, so a click still toggles the checkbox.
+            // Registered after the checkbox, so it is on top: pointing at it shows the
+            // explanation, and clicking it does not toggle the checkbox.
             let icon = Rect::from_center_size(
                 Pos2::new(x + text_width + 5.0 + INFO_SIZE * 0.5, rect.center().y),
                 Vec2::splat(INFO_SIZE),
