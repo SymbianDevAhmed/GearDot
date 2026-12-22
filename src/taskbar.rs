@@ -91,6 +91,8 @@ pub struct WidgetReading {
     pub earbuds: Option<wireless_battery_monitor::preferences::EarbudBatteries>,
     pub(crate) pinned: bool,
     pub(crate) order: Option<u16>,
+    /// The devices behind one grouped taskbar icon; empty for a single device.
+    pub group: Vec<WidgetReading>,
 }
 
 impl WidgetReading {
@@ -211,6 +213,7 @@ pub fn widget_readings(
             glyph_accent: None,
             metric: None,
             order: None,
+            group: Vec::new(),
             checked_at: battery.map_or(0, |reading| reading.checked_at),
             charge_known: battery.is_some_and(|b| b.charge != InputCharge::Unknown),
             earbuds: input.earbuds,
@@ -291,7 +294,7 @@ pub fn readings_for_display(
     settings: &Settings,
     edge: bool,
 ) -> Vec<WidgetReading> {
-    readings
+    let mut shown: Vec<WidgetReading> = readings
         .iter()
         .filter_map(|reading| {
             let placement = settings.placement(&reading.id);
@@ -311,7 +314,87 @@ pub fn readings_for_display(
                 ..reading.clone()
             })
         })
-        .collect()
+        .collect();
+    if !edge && settings.taskbar_group_by_type {
+        shown = group_by_type(shown);
+    }
+    distinguish_lookalikes(&mut shown);
+    shown
+}
+
+/// The plural used for a grouped icon, such as "Earbuds" or "Mice".
+fn group_title(glyph: crate::icon::DeviceGlyph) -> &'static str {
+    use crate::icon::DeviceGlyph;
+    match glyph {
+        DeviceGlyph::Headset => "Headsets",
+        DeviceGlyph::Mouse => "Mice",
+        DeviceGlyph::Earbuds => "Earbuds",
+        DeviceGlyph::Keyboard => "Keyboards",
+        DeviceGlyph::Gamepad => "Controllers",
+        DeviceGlyph::Bluetooth => "Devices",
+    }
+}
+
+/// Combines devices of one type into one taskbar icon. The icon shows the lowest current level,
+/// so a low device is never hidden, and hovering lists every device in the group.
+fn group_by_type(readings: Vec<WidgetReading>) -> Vec<WidgetReading> {
+    let groupable = |reading: &WidgetReading| !reading.id.is_empty() && reading.metric.is_none();
+    let mut out: Vec<WidgetReading> = Vec::new();
+    for reading in readings {
+        let existing = groupable(&reading)
+            .then(|| {
+                out.iter_mut()
+                    .find(|other| groupable(other) && other.glyph == reading.glyph)
+            })
+            .flatten();
+        match existing {
+            Some(group) => {
+                if group.group.is_empty() {
+                    let first = group.clone();
+                    group.group.push(first);
+                }
+                group.group.push(reading);
+            }
+            None => out.push(reading),
+        }
+    }
+    for icon in out.iter_mut().filter(|icon| !icon.group.is_empty()) {
+        let members = std::mem::take(&mut icon.group);
+        let lowest = members
+            .iter()
+            .filter(|member| !member.unavailable && !member.stale)
+            .min_by_key(|member| member.level)
+            .unwrap_or(&members[0])
+            .clone();
+        *icon = WidgetReading {
+            id: format!("group:{}", group_title(lowest.glyph)),
+            name: format!("{} · {} devices", group_title(lowest.glyph), members.len()),
+            glyph_accent: None,
+            earbuds: None,
+            pinned: members.iter().any(|member| member.pinned),
+            order: members.iter().filter_map(|member| member.order).min(),
+            group: members,
+            ..lowest
+        };
+    }
+    out
+}
+
+/// Gives devices that would look identical in the strip, such as two pairs of earbuds of the
+/// same brand, different icon colours. A colour picked by the person is never changed.
+fn distinguish_lookalikes(readings: &mut [WidgetReading]) {
+    use wireless_battery_monitor::preferences::Accent;
+    const SPARE: [Accent; 3] = [Accent::Mint, Accent::Blue, Accent::Violet];
+    let mut seen = Vec::new();
+    let mut next = 0;
+    for reading in readings.iter_mut() {
+        let look = (reading.glyph, reading.glyph_colour(false));
+        if reading.glyph_accent.is_none() && seen.contains(&look) {
+            reading.glyph_accent = Some(SPARE[next % SPARE.len()]);
+            next += 1;
+        }
+        seen.push((reading.glyph, reading.glyph_colour(false)));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1449,7 +1532,9 @@ fn update_hover(
     };
     let dpi = layout.dpi;
     let width = px(258, dpi);
-    let height = px(59, dpi);
+    // A grouped icon lists one line per device under its title.
+    let lines = reading.group.len().max(1) as i32;
+    let height = px(39 + 20 * lines, dpi);
     let gap = px(8, dpi);
     if work.right - work.left < width || work.bottom - work.top < height {
         hover.hide();
@@ -1504,7 +1589,23 @@ fn update_hover(
         status.push_str(" · ");
         status.push_str(&parts.summary());
     }
-    if pinned_slot.is_some() {
+    if !reading.group.is_empty() {
+        status = reading
+            .group
+            .iter()
+            .map(|member| {
+                let level = member.detail.split(" · ").next().unwrap_or(&member.detail);
+                let charging = if member.shows_charge() {
+                    " · Charging"
+                } else {
+                    ""
+                };
+                format!("{} · {level}{charging}", member.name)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    if pinned_slot.is_some() && reading.group.is_empty() {
         status.push_str(" · Pinned");
     }
     hover.show(
@@ -1526,7 +1627,9 @@ fn update_hover(
             surface: palette.surface,
             border: palette.border,
             title: palette.text,
-            text: if reading.unavailable && reading.coarse.is_none() || reading.stale {
+            text: if !reading.group.is_empty() {
+                palette.text
+            } else if reading.unavailable && reading.coarse.is_none() || reading.stale {
                 palette.muted
             } else {
                 reading_colour(layout, palette, reading)
@@ -2325,6 +2428,78 @@ mod tests {
             reveal: 50,
             progress: vec![u16::from(level) * 10],
         }
+    }
+
+    #[test]
+    fn devices_of_one_type_share_an_icon_showing_the_lowest_level() {
+        use crate::icon::DeviceGlyph;
+        let device = |id: &str, glyph, level| WidgetReading {
+            id: id.into(),
+            name: id.into(),
+            detail: format!("{level}%"),
+            glyph,
+            level,
+            ..Default::default()
+        };
+        let grouped = group_by_type(vec![
+            device("FreeArc", DeviceGlyph::Earbuds, 90),
+            device("MAD R", DeviceGlyph::Mouse, 95),
+            device("FreeBuds 6i", DeviceGlyph::Earbuds, 100),
+            device("K20i", DeviceGlyph::Earbuds, 40),
+        ]);
+        assert_eq!(grouped.len(), 2);
+        let earbuds = &grouped[0];
+        assert_eq!(earbuds.name, "Earbuds · 3 devices");
+        assert_eq!(earbuds.level, 40, "the lowest level is shown");
+        assert_eq!(earbuds.group.len(), 3);
+        assert_eq!(earbuds.id, "group:Earbuds");
+        let mouse = &grouped[1];
+        assert_eq!(mouse.name, "MAD R");
+        assert!(mouse.group.is_empty(), "a single device stays as it is");
+    }
+
+    #[test]
+    fn lookalike_devices_get_different_icon_colours() {
+        use crate::icon::DeviceGlyph;
+        use wireless_battery_monitor::preferences::Accent;
+        let earbuds = |name: &str, accent| WidgetReading {
+            name: name.into(),
+            glyph: DeviceGlyph::Earbuds,
+            glyph_accent: accent,
+            ..Default::default()
+        };
+        let mut readings = vec![
+            earbuds("HUAWEI FreeArc", None),
+            earbuds("HUAWEI FreeBuds 6i", None),
+            earbuds("soundcore K20i", None),
+            earbuds("Pinned colour", Some(Accent::Violet)),
+            WidgetReading {
+                name: "Logitech G435".into(),
+                glyph: DeviceGlyph::Headset,
+                ..Default::default()
+            },
+        ];
+        distinguish_lookalikes(&mut readings);
+        let colours: Vec<_> = readings[..3]
+            .iter()
+            .map(|r| r.glyph_colour(false))
+            .collect();
+        assert_ne!(colours[0], colours[1]);
+        assert_ne!(colours[0], colours[2]);
+        assert_ne!(colours[1], colours[2]);
+        assert_eq!(
+            readings[0].glyph_accent, None,
+            "the first keeps its default colour"
+        );
+        assert_eq!(
+            readings[3].glyph_accent,
+            Some(Accent::Violet),
+            "a chosen colour stays"
+        );
+        assert_eq!(
+            readings[4].glyph_accent, None,
+            "a unique device keeps its colour"
+        );
     }
 
     #[test]

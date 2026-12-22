@@ -27,3 +27,5 @@ pub mod history;
 pub mod hid_calibration;
 
 pub mod edge_motion;
+
+pub mod update;

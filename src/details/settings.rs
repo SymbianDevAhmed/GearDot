@@ -741,6 +741,11 @@ impl DetailsCard {
             );
             setting_check(
                 ui,
+                &mut self.settings.taskbar_group_by_type,
+                "Show one icon per device type (hover to see each device)",
+            );
+            setting_check(
+                ui,
                 &mut self.settings.taskbar_background,
                 "Show background behind taskbar battery readings",
             );

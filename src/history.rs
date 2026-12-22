@@ -223,6 +223,23 @@ fn write_new_export(dir: &std::path::Path, stem: &str, bytes: &[u8]) -> io::Resu
     ))
 }
 
+/// Short card text for the forecast: "Full in 1 h 10 min", "About 6 h left" or "About 40 min left".
+pub fn forecast_label(samples: &[Sample], now: u64) -> Option<String> {
+    if let Some(minutes) = minutes_until_full(samples, now) {
+        return Some(if minutes >= 60 {
+            format!("Full in {} h {:02} min", minutes / 60, minutes % 60)
+        } else {
+            format!("Full in {minutes} min")
+        });
+    }
+    let hours = estimate_hours(samples, now)?;
+    Some(if hours >= 1.0 {
+        format!("About {} h left", hours.round() as u64)
+    } else {
+        format!("About {} min left", ((hours * 60.0).round() as u64).max(1))
+    })
+}
+
 pub fn estimate_hours(samples: &[Sample], now: u64) -> Option<f64> {
     let last = *samples.last()?;
     if last.charging == Some(true) || now < last.at || now - last.at > 180 {
@@ -472,6 +489,42 @@ mod tests {
         assert_eq!(minutes_until_full(&samples, 641), None);
         samples[1].charging = Some(false);
         assert_eq!(minutes_until_full(&samples, 460), None);
+    }
+
+    #[test]
+    fn forecast_labels_are_short_and_rounded() {
+        let sample = |at: u64, percent: u8, charging: bool| Sample {
+            at,
+            percent,
+            millivolts: 3800,
+            charging: Some(charging),
+        };
+        let discharge: Vec<_> = (0..=36u64)
+            .map(|step| sample(step * 400, 90 - step as u8, false))
+            .collect();
+        let now = discharge.last().unwrap().at;
+        // 9% an hour with 54% left.
+        assert_eq!(
+            forecast_label(&discharge, now).as_deref(),
+            Some("About 6 h left")
+        );
+        let charge: Vec<_> = (0..=15u64)
+            .map(|step| sample(step * 120, 50 + step as u8, true))
+            .collect();
+        let now = charge.last().unwrap().at;
+        assert_eq!(
+            forecast_label(&charge, now).as_deref(),
+            Some("Full in 1 h 10 min")
+        );
+        let nearly: Vec<_> = (0..=15u64)
+            .map(|step| sample(step * 120, 80 + step as u8, true))
+            .collect();
+        let now = nearly.last().unwrap().at;
+        assert_eq!(
+            forecast_label(&nearly, now).as_deref(),
+            Some("Full in 10 min")
+        );
+        assert_eq!(forecast_label(&[], 0), None);
     }
 
     #[test]

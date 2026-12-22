@@ -32,6 +32,8 @@ mod system_usage;
 mod taskbar;
 #[cfg(any(windows, test))]
 mod taskbar_anchor;
+#[cfg(windows)]
+mod update_check;
 #[cfg(any(windows, test))]
 mod window_motion;
 

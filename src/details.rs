@@ -19,6 +19,7 @@ use wireless_battery_monitor::{
         request_diagnostic_scan, unix_now, Accent, EdgeSide, InputCharge, InputStatus,
         LiveSnapshot, Settings, TemporaryMute, Theme,
     },
+    update::{self, UpdateState},
 };
 
 mod about;
@@ -120,6 +121,10 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         rename_device: None,
         link_dialog: None,
         history_dialog: None,
+        update_request: None,
+        update_state: UpdateState::load(),
+        update_feedback: None,
+        forecast_history: None,
     }
 }
 
@@ -139,8 +144,8 @@ enum Page {
     Earbuds,
     QuickControls,
     Diagnostics,
-    Backup,
     Settings,
+    Backup,
     About,
 }
 
@@ -192,6 +197,12 @@ struct DetailsCard {
     edge_preview_motion: EdgeMotion,
     edge_preview_started: Option<Instant>,
     edge_preview_device: Option<(usize, Instant)>,
+    /// A running "Check now" request in Settings.
+    update_request: Option<std::sync::mpsc::Receiver<std::io::Result<UpdateState>>>,
+    update_state: UpdateState,
+    update_feedback: Feedback,
+    /// Battery history for card forecasts, reloaded at most once a minute.
+    forecast_history: Option<(u64, crate::history::DeviceHistory)>,
 }
 
 use wireless_battery_monitor::hid_calibration::{self, Calibration, Candidate, InitialCapture};
@@ -703,23 +714,11 @@ impl eframe::App for DetailsCard {
             .resizable(false)
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(NAVIGATION_PADDING, 14)))
             .show(ctx, |ui| {
-                if navigation_item(
-                    ui,
-                    palette,
-                    Page::Overview,
-                    "Devices",
-                    self.page == Page::Overview,
-                ) {
-                    self.request_destination(Destination::Page(Page::Overview), ctx, now);
-                }
-                if navigation_item(
-                    ui,
-                    palette,
-                    Page::Earbuds,
-                    "Earbuds",
-                    self.page == Page::Earbuds,
-                ) {
-                    self.request_destination(Destination::Page(Page::Earbuds), ctx, now);
+                // Everyday pages at the top.
+                for (page, label) in [(Page::Overview, "Devices"), (Page::Earbuds, "Earbuds")] {
+                    if navigation_item(ui, palette, page, label, self.page == page) {
+                        self.request_destination(Destination::Page(page), ctx, now);
+                    }
                 }
                 if self.demo {
                     return;
@@ -732,6 +731,7 @@ impl eframe::App for DetailsCard {
                         self.request_destination(Destination::Page(page), ctx, now);
                     }
                 }
+                // App pages at the bottom, set apart by a divider.
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     for (page, label) in [
                         (Page::About, "About"),
@@ -742,6 +742,19 @@ impl eframe::App for DetailsCard {
                             self.request_destination(Destination::Page(page), ctx, now);
                         }
                     }
+                    ui.add_space(4.0);
+                    let (line, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().line_segment(
+                        [
+                            line.left_center() + Vec2::new(10.0, 0.0),
+                            line.right_center() - Vec2::new(10.0, 0.0),
+                        ],
+                        Stroke::new(1.0_f32, colour(palette.border)),
+                    );
+                    ui.add_space(4.0);
                 });
             });
 
@@ -763,8 +776,8 @@ impl eframe::App for DetailsCard {
                         Page::Earbuds => self.earbuds_page(ui),
                         Page::QuickControls => self.quick_controls_page(ui),
                         Page::Diagnostics => self.diagnostics_page(ui),
-                        Page::Backup => self.backup_page(ui),
                         Page::Settings => self.settings_page(ui, frame),
+                        Page::Backup => self.backup_page(ui),
                         Page::About => self.about_page(ui),
                     });
             });

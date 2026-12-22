@@ -31,6 +31,7 @@ use wireless_battery_monitor::{
         Alert, AlertTracker, BluetoothReading, InputPeripheral, LiveReading, LiveSnapshot,
         Settings, TaskbarMode, TemporaryMute,
     },
+    update::UpdateState,
 };
 
 const DEVICE_CHANGE_DELAY: Duration = Duration::from_millis(300);
@@ -109,6 +110,8 @@ pub struct TrayApp {
     next_settings: Instant,
     startup_error: Option<String>,
     show_on_start: bool,
+    update_check: Option<std::sync::mpsc::Receiver<std::io::Result<UpdateState>>>,
+    next_update_check: Instant,
 }
 
 struct WidgetMenu {
@@ -219,6 +222,9 @@ impl TrayApp {
             rescan_windows_inputs: false,
             diagnostic_scan: None,
             notifier: None,
+            update_check: None,
+            // Leave startup to the device scans before looking for updates.
+            next_update_check: Instant::now() + Duration::from_secs(60),
             tray_appearance: None,
             tray_tooltip: String::new(),
             tray_fallback: false,
@@ -560,9 +566,56 @@ impl TrayApp {
             }
             self.update_ui();
         }
+        self.poll_update_check(now);
         if let Some(notifier) = self.notifier.as_mut() {
             notifier.tick();
         }
+    }
+
+    /// Starts the daily release check when due, and announces each new version once.
+    fn poll_update_check(&mut self, now: Instant) {
+        if let Some(receiver) = &self.update_check {
+            match receiver.try_recv() {
+                Ok(Ok(mut state)) => {
+                    self.update_check = None;
+                    let current = env!("CARGO_PKG_VERSION");
+                    if let Some(version) = state.to_announce(current).map(str::to_owned) {
+                        if let Some(notifier) = self.notifier.as_mut() {
+                            notifier.show(
+                                "GearDot update available",
+                                &format!(
+                                    "GearDot {version} is ready. Open Settings to download it."
+                                ),
+                                false,
+                                self.settings.notification_sound,
+                            );
+                        }
+                        state.notified = Some(version);
+                        let _ = state.save();
+                    }
+                }
+                Ok(Err(error)) => {
+                    self.update_check = None;
+                    let _ = Log::Monitor.event("update", &format!("Check failed: {error}"));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.update_check = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+            return;
+        }
+        if !self.settings.check_for_updates || now < self.next_update_check {
+            return;
+        }
+        self.next_update_check = now + Duration::from_secs(60 * 60);
+        let wall = unix_now();
+        if !UpdateState::load().due(wall) {
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::update_check::check_and_record(wall));
+        });
+        self.update_check = Some(receiver);
     }
 
     fn apply_reading(&mut self, kind: DeviceKind, result: Result<BatteryReading, BatteryError>) {

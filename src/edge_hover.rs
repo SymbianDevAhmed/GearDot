@@ -257,10 +257,14 @@ unsafe fn draw(dc: HDC, card: &Card) {
     DeleteObject(background);
     DeleteObject(border);
     SetBkMode(dc, TRANSPARENT as i32);
-    for (text, y, size, weight, ink) in [
-        (&card.name, 7, 16, FW_SEMIBOLD, card.title),
-        (&card.status, 31, 13, FW_NORMAL, card.text),
-    ] {
+    // The status may hold several lines, one per device of a grouped taskbar icon.
+    let rows = std::iter::once((card.name.as_str(), 7, 16, FW_SEMIBOLD, card.title)).chain(
+        card.status
+            .lines()
+            .enumerate()
+            .map(|(index, line)| (line, 31 + 20 * index as i32, 13, FW_NORMAL, card.text)),
+    );
+    for (text, y, size, weight, ink) in rows {
         let font = CreateFontW(
             -px(size),
             0,

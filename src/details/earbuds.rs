@@ -120,15 +120,18 @@ impl DetailsCard {
                             .original
                             .battery_profile_for(self.original.linked_profile(card.profile.id()))
                             .low_threshold;
-                        ui.columns(3, |columns| {
-                            for (column, (label, part)) in columns.iter_mut().zip([
-                                ("Left", parts.left),
-                                ("Case", parts.case),
-                                ("Right", parts.right),
-                            ]) {
-                                earbud_component(column, label, part, palette, threshold);
-                            }
-                        });
+                        // Earbuds that only report one overall level get no empty tiles.
+                        if parts != Default::default() {
+                            ui.columns(3, |columns| {
+                                for (column, (label, part)) in columns.iter_mut().zip([
+                                    ("Left", parts.left),
+                                    ("Case", parts.case),
+                                    ("Right", parts.right),
+                                ]) {
+                                    earbud_component(column, label, part, palette, threshold);
+                                }
+                            });
+                        }
                         if parts == Default::default() {
                             let value = card
                                 .level

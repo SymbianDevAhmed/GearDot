@@ -415,106 +415,70 @@ impl DetailsCard {
             );
         }
         ui.add_space(9.0);
-        let mut reordered = None;
-        for card in &cards {
-            let placement = self
-                .original
-                .placement(self.original.linked_profile(card.profile.id()));
-            let id = card.profile.id();
-            let row = ui.push_id(id, |ui| {
-                draw_device_card(
-                    ui,
-                    card,
-                    palette,
-                    CardOptions {
-                        actions: !self.demo,
-                        linked: self.original.is_linked(id),
-                        history_enabled: self.original.battery_history,
-                        placement,
-                        compact: self.original.compact_device_cards,
-                        reorder: !self.demo && cards.len() > 1,
-                    },
-                )
-            });
-            if row
-                .response
-                .dnd_hover_payload::<String>()
-                .is_some_and(|source| source.as_str() != id)
-            {
-                ui.painter().rect_stroke(
-                    row.response.rect.shrink(1.0),
-                    12,
-                    Stroke::new(1.0_f32, colour(palette.accent)),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            if let Some(source) = row
-                .response
-                .dnd_release_payload::<String>()
-                .filter(|source| source.as_str() != id)
-            {
-                reordered = Some((source, id));
-            }
-            match row.inner {
-                Some(CardAction::SetPinned(pinned)) => self.set_pin(id, pinned, ui.ctx()),
-                Some(CardAction::Rename) => {
-                    let primary = self.original.linked_profile(id);
-                    let target = DeviceKind::ALL
-                        .into_iter()
-                        .find(|kind| kind.profile_id() == primary)
-                        .map_or_else(
-                            || ProfileKey::Detected(primary.to_owned()),
-                            ProfileKey::BuiltIn,
-                        );
-                    self.rename_device = Some((target, card.name.clone()));
-                    self.messages[self.page as usize] = None;
-                }
-                Some(CardAction::CopyReport) => {
-                    self.messages[self.page as usize] = Some(
-                        match wireless_battery_monitor::diagnostics::report_for_device(
+        let mut reordered: Option<(String, String)> = None;
+        let many_cards = cards.len() > 1;
+        let (with_battery, without_battery): (Vec<_>, Vec<_>) = cards.iter().partition(|card| {
+            card.level.is_some() || card.coarse.is_some() || card.earbuds.is_some()
+        });
+        for card in with_battery {
+            self.device_card_row(
+                ui,
+                card,
+                palette,
+                &snapshot,
+                now,
+                many_cards,
+                &mut reordered,
+            );
+            ui.add_space(6.0);
+        }
+        if !without_battery.is_empty() {
+            // Wired-only devices and devices without a reading sit in a quiet, folded list.
+            ui.add_space(4.0);
+            let id = ui.make_persistent_id("without-battery");
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                .show_header(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "No battery reading · {}",
+                            without_battery.len()
+                        ))
+                        .size(CAPTION_SIZE)
+                        .family(heading_family())
+                        .color(colour(palette.muted)),
+                    );
+                    let (line, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().line_segment(
+                        [line.left_center(), line.right_center()],
+                        Stroke::new(1.0_f32, colour(palette.border)),
+                    );
+                })
+                .body_unindented(|ui| {
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "Wired devices and devices that do not report a battery.",
+                        )
+                        .size(CAPTION_SIZE)
+                        .color(colour(palette.muted)),
+                    );
+                    ui.add_space(4.0);
+                    for card in without_battery {
+                        self.device_card_row(
+                            ui,
+                            card,
+                            palette,
                             &snapshot,
                             now,
-                            &self.original,
-                            id,
-                        ) {
-                            Some(report) => {
-                                ui.ctx().copy_text(report);
-                                (true, "Device report copied.".into())
-                            }
-                            None => (false, "Device report unavailable.".into()),
-                        },
-                    );
-                }
-                Some(CardAction::Link) => {
-                    let candidates = snapshot
-                        .recent_connections
-                        .iter()
-                        .filter(|other| {
-                            other.current(now)
-                                && other.id != id
-                                && other.kind == card.kind.label()
-                                && other.connection != card.connection
-                                && other.connection != Connection::Unknown
-                                && card.connection != Connection::Unknown
-                                && !self.original.is_linked(&other.id)
-                        })
-                        .map(|other| (other.id.clone(), other.name.clone(), other.connection))
-                        .collect();
-                    self.link_dialog = Some((id.to_owned(), candidates));
-                }
-                Some(CardAction::Unlink) => {
-                    let mut edited = self.original.clone();
-                    edited.unlink_device(id);
-                    self.save_links(edited);
-                }
-                Some(CardAction::History) => {
-                    let id = self.original.linked_profile(id);
-                    let history = crate::history::DeviceHistory::load(now);
-                    self.history_dialog = Some((card.name.clone(), history.device(id).to_vec()));
-                }
-                None => {}
-            }
-            ui.add_space(6.0);
+                            many_cards,
+                            &mut reordered,
+                        );
+                        ui.add_space(4.0);
+                    }
+                });
         }
         if let Some((source, target)) = reordered {
             let mut ids: Vec<_> = cards
@@ -522,7 +486,7 @@ impl DetailsCard {
                 .map(|card| self.original.linked_profile(card.profile.id()))
                 .collect();
             let source = self.original.linked_profile(source.as_str());
-            let target = self.original.linked_profile(target);
+            let target = self.original.linked_profile(target.as_str());
             let positions = ids
                 .iter()
                 .position(|id| *id == source)
@@ -551,6 +515,141 @@ impl DetailsCard {
             }
         }
         self.show_message(ui);
+    }
+
+    /// One device card on the Devices page and the action chosen from its menu.
+    #[allow(clippy::too_many_arguments)]
+    fn device_card_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &DeviceCard,
+        palette: &Palette,
+        snapshot: &LiveSnapshot,
+        now: u64,
+        many_cards: bool,
+        reordered: &mut Option<(String, String)>,
+    ) {
+        let forecast = self.forecast(card, now);
+
+        let placement = self
+            .original
+            .placement(self.original.linked_profile(card.profile.id()));
+        let id = card.profile.id();
+        let row = ui.push_id(id, |ui| {
+            draw_device_card(
+                ui,
+                card,
+                palette,
+                CardOptions {
+                    actions: !self.demo,
+                    linked: self.original.is_linked(id),
+                    history_enabled: self.original.battery_history,
+                    placement,
+                    // Cards without a battery have no level to show, so they stay compact.
+                    compact: self.original.compact_device_cards
+                        || (card.level.is_none()
+                            && card.coarse.is_none()
+                            && card.earbuds.is_none()),
+                    reorder: !self.demo && many_cards,
+                    forecast,
+                },
+            )
+        });
+        if row
+            .response
+            .dnd_hover_payload::<String>()
+            .is_some_and(|source| source.as_str() != id)
+        {
+            ui.painter().rect_stroke(
+                row.response.rect.shrink(1.0),
+                12,
+                Stroke::new(1.0_f32, colour(palette.accent)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if let Some(source) = row
+            .response
+            .dnd_release_payload::<String>()
+            .filter(|source| source.as_str() != id)
+        {
+            *reordered = Some((source.to_string(), id.to_owned()));
+        }
+        match row.inner {
+            Some(CardAction::SetPinned(pinned)) => self.set_pin(id, pinned, ui.ctx()),
+            Some(CardAction::Rename) => {
+                let primary = self.original.linked_profile(id);
+                let target = DeviceKind::ALL
+                    .into_iter()
+                    .find(|kind| kind.profile_id() == primary)
+                    .map_or_else(
+                        || ProfileKey::Detected(primary.to_owned()),
+                        ProfileKey::BuiltIn,
+                    );
+                self.rename_device = Some((target, card.name.clone()));
+                self.messages[self.page as usize] = None;
+            }
+            Some(CardAction::CopyReport) => {
+                self.messages[self.page as usize] = Some(
+                    match wireless_battery_monitor::diagnostics::report_for_device(
+                        snapshot,
+                        now,
+                        &self.original,
+                        id,
+                    ) {
+                        Some(report) => {
+                            ui.ctx().copy_text(report);
+                            (true, "Device report copied.".into())
+                        }
+                        None => (false, "Device report unavailable.".into()),
+                    },
+                );
+            }
+            Some(CardAction::Link) => {
+                let candidates = snapshot
+                    .recent_connections
+                    .iter()
+                    .filter(|other| {
+                        other.current(now)
+                            && other.id != id
+                            && other.kind == card.kind.label()
+                            && other.connection != card.connection
+                            && other.connection != Connection::Unknown
+                            && card.connection != Connection::Unknown
+                            && !self.original.is_linked(&other.id)
+                    })
+                    .map(|other| (other.id.clone(), other.name.clone(), other.connection))
+                    .collect();
+                self.link_dialog = Some((id.to_owned(), candidates));
+            }
+            Some(CardAction::Unlink) => {
+                let mut edited = self.original.clone();
+                edited.unlink_device(id);
+                self.save_links(edited);
+            }
+            Some(CardAction::History) => {
+                let id = self.original.linked_profile(id);
+                let history = crate::history::DeviceHistory::load(now);
+                self.history_dialog = Some((card.name.clone(), history.device(id).to_vec()));
+            }
+            None => {}
+        }
+    }
+
+    /// "About 6 h left" or "Full in 40 min" from the battery history, when it is recorded.
+    fn forecast(&mut self, card: &DeviceCard, now: u64) -> Option<String> {
+        if !self.original.battery_history || self.demo || card.level.is_none() {
+            return None;
+        }
+        let stale = self
+            .forecast_history
+            .as_ref()
+            .is_none_or(|(loaded, _)| now.saturating_sub(*loaded) >= 60);
+        if stale {
+            self.forecast_history = Some((now, crate::history::DeviceHistory::load(now)));
+        }
+        let (_, history) = self.forecast_history.as_ref()?;
+        let id = self.original.linked_profile(card.profile.id());
+        crate::history::forecast_label(history.device(id), now)
     }
 
     pub(super) fn save_links(&mut self, updated: Settings) {

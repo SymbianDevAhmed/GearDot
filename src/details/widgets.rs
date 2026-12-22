@@ -773,6 +773,8 @@ pub(super) struct CardOptions {
     pub(super) placement: wireless_battery_monitor::preferences::DevicePlacement,
     pub(super) compact: bool,
     pub(super) reorder: bool,
+    /// "About 6 h left" or "Full in 40 min", shown after the connection.
+    pub(super) forecast: Option<String>,
 }
 
 pub(super) fn draw_device_card(
@@ -788,6 +790,7 @@ pub(super) fn draw_device_card(
         placement,
         compact,
         reorder,
+        forecast,
     } = options;
     let pinned = placement.pinned;
     let mut action = None;
@@ -871,7 +874,14 @@ pub(super) fn draw_device_card(
                     if let Some(parts) = card.earbuds {
                         ui.label(egui::RichText::new(parts.summary()).small());
                     }
-                    let subtitle = format!("{} · {}", card.kind.label(), card.connection.label());
+                    let subtitle = match &forecast {
+                        Some(forecast) => format!(
+                            "{} · {} · {forecast}",
+                            card.kind.label(),
+                            card.connection.label()
+                        ),
+                        None => format!("{} · {}", card.kind.label(), card.connection.label()),
+                    };
                     ui.horizontal(|ui| {
                         let reserved = if actions {
                             DEVICE_PIN_SIZE + ui.spacing().item_spacing.x
