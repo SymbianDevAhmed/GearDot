@@ -2621,8 +2621,8 @@ mod connection_identity_tests {
         )
         .unwrap();
         assert!(
-            old.welcome_opened && old.welcome_dismissed,
-            "existing users skip the welcome"
+            old.welcome_dismissed,
+            "existing users do not see the first-start tip"
         );
         old.migrate();
         let old = old.validated();
@@ -2642,11 +2642,10 @@ mod connection_identity_tests {
     fn new_installs_start_simple_and_restore_defaults_keeps_device_data() {
         let fresh = Settings::default();
         assert!(fresh.battery_history && !fresh.edge_widget);
-        assert!(!fresh.welcome_opened && !fresh.welcome_dismissed);
+        assert!(!fresh.welcome_dismissed);
 
         let mut used = Settings {
             start_with_windows: true,
-            welcome_opened: true,
             welcome_dismissed: true,
             low_threshold: 40,
             ..Settings::default()
