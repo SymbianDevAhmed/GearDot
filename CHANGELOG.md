@@ -29,6 +29,7 @@
 - About: one card with the version and the update status.
 - Devices without a battery reading, such as wired keyboards, fold into a compact list at the bottom of Devices.
 - Earbuds that report one overall level no longer show empty left, case and right tiles.
+- Earbuds without noise control no longer show a "not supported" note under each pair.
 - Look-alike taskbar icons, such as two pairs of earbuds of one brand, get different colours.
 - Device names come from a device registry instead of generic Windows names such as "USB Receiver".
 - Menu names: **Devices** (was Battery details), **Taskbar indicator** (was Widget), and **Open folder** in Diagnostics and Settings backup.
