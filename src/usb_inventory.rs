@@ -8,6 +8,8 @@ pub(crate) struct UsbInterface {
     pub kind: InputKind,
     pub name: String,
     pub product_name: bool,
+    /// The registry lists this USB ID as this kind of device.
+    pub catalogued: bool,
     pub receiver: bool,
     pub bus: Connection,
     pub wired: bool,
@@ -18,7 +20,7 @@ pub(crate) struct UsbInterface {
 
 fn priority(interface: &UsbInterface) -> (bool, bool, bool, bool, bool, bool, u8) {
     let name = interface.name.to_ascii_lowercase();
-    let confirmed_kind = interface.product_name
+    let named_kind = interface.product_name
         && match interface.kind {
             InputKind::Keyboard => name.contains("keyboard"),
             InputKind::Mouse => name.contains("mouse"),
@@ -39,7 +41,7 @@ fn priority(interface: &UsbInterface) -> (bool, bool, bool, bool, bool, bool, u8
         interface.battery.is_some(),
         interface.wired,
         interface.product_name && !generic_composite(&name),
-        confirmed_kind,
+        interface.catalogued || named_kind,
         interface.product_name,
         interface.primary,
         fallback,
@@ -134,6 +136,7 @@ mod tests {
             kind,
             name: "Akko Keyboard".into(),
             product_name: true,
+            catalogued: false,
             receiver: false,
             bus: Connection::Usb,
             wired: false,
@@ -152,6 +155,27 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].kind, InputKind::Keyboard);
         assert_eq!(devices[0].name, "Akko Keyboard");
+    }
+
+    #[test]
+    fn a_catalogued_controller_is_not_listed_as_its_keyboard_interface() {
+        // A Cyclone 2 (3537:100B) also has keyboard and mouse interfaces, and its own name does
+        // not say "controller".
+        let make = |kind, name: &str, primary, catalogued| UsbInterface {
+            name: name.into(),
+            primary,
+            catalogued,
+            ..akko("pad", kind)
+        };
+        let windows = "Xbox 360 Controller for Windows";
+        let devices = collapse_interfaces(vec![
+            make(InputKind::Keyboard, windows, true, false),
+            make(InputKind::Mouse, windows, false, false),
+            make(InputKind::Gamepad, "GameSir Cyclone 2", false, true),
+        ]);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].name, "GameSir Cyclone 2");
+        assert_eq!(devices[0].kind, InputKind::Gamepad);
     }
 
     #[test]

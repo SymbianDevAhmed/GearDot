@@ -262,6 +262,7 @@ pub fn connected_inputs() -> InputScan {
             kind,
             name: name.chars().take(100).collect(),
             product_name: profile.is_some() || product_name.is_some(),
+            catalogued: profile.is_some_and(|profile| profile.kind == kind),
             usb_ids: Some(ids),
             battery,
             receiver,
@@ -286,11 +287,14 @@ pub fn connected_inputs() -> InputScan {
             } else if controller.connection() == Connection::Unknown {
                 controller.connection_override = Some(Connection::Usb);
             }
-            let hid_id = crate::preferences::local_id(
-                "hid-",
-                format!("{identity}:{:?}", InputKind::Gamepad).as_bytes(),
-            );
-            inputs.retain(|input| input.id != hid_id);
+            // The pad's keyboard or mouse interface may stand for the same USB device.
+            inputs.retain(|input| {
+                input.id
+                    != crate::preferences::local_id(
+                        "hid-",
+                        format!("{identity}:{:?}", input.kind).as_bytes(),
+                    )
+            });
         }
     }
     devices.extend(inputs);
