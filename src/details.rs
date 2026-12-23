@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use std::time::{Duration, Instant};
 use wireless_battery_monitor::{
     battery::{Connection, DeviceKind},
-    diagnostics::Log,
+    diagnostics::{Log, UsbDevice},
     edge_motion::{detail_progress, EdgeMotion},
     palette::{Palette, Rgb, VisualTheme},
     preferences::{
@@ -120,6 +120,7 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         link_dialog: None,
         history_dialog: None,
         update_request: None,
+        unlisted_request: None,
         update_state: UpdateState::load(),
         update_feedback: None,
         forecast_history: None,
@@ -194,6 +195,8 @@ struct DetailsCard {
     edge_preview_device: Option<(usize, Instant)>,
     /// A running "Check now" request in Settings.
     update_request: Option<std::sync::mpsc::Receiver<std::io::Result<UpdateState>>>,
+    /// USB devices being listed for a report about a device GearDot does not show.
+    unlisted_request: Option<std::sync::mpsc::Receiver<Result<Vec<UsbDevice>, String>>>,
     update_state: UpdateState,
     update_feedback: Feedback,
     /// Battery history for card forecasts, reloaded at most once a minute.

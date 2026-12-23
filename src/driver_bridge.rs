@@ -384,7 +384,8 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
                     // Keep a useful Windows name, including user-visible aliases. A generic one
                     // must go: the next reader finds this device again by its model name.
                     let name = devices[index].name.to_ascii_lowercase();
-                    if wireless_battery_monitor::generic_device_name(&name)
+                    let vid = devices[index].usb_ids.map_or(0, |(vid, _)| vid);
+                    if wireless_battery_monitor::generic_device_name(vid, &name)
                         || [
                             "usb mouse",
                             "usb keyboard",

@@ -770,7 +770,7 @@ pub(super) enum CardAction {
     SetPinned(bool),
     Rename,
     CopyReport,
-    ReportOnGitHub,
+    SendReport,
     Link,
     Unlink,
     History,
@@ -1022,13 +1022,13 @@ pub(super) fn draw_device_card(
                                                 ui.close_menu();
                                             }
                                             if ui
-                                                .button("Report on GitHub…")
+                                                .button("Send report…")
                                                 .on_hover_text(
-                                                    "Opens a filled-in device report in your browser",
+                                                    "Opens a filled-in report in your browser. Nothing is sent until you submit it.",
                                                 )
                                                 .clicked()
                                             {
-                                                action = Some(CardAction::ReportOnGitHub);
+                                                action = Some(CardAction::SendReport);
                                                 ui.close_menu();
                                             }
                                             let link_action = if linked {

@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+### New
+
+- **My device isn't listed…** in Devices opens a report with the names and model IDs of your connected USB devices, so support for a missing device can be added. Bluetooth devices and serial numbers are left out.
+
+### Changed
+
+- **Send report…** in a device's menu replaces **Report on GitHub…**. It uses the detected device name instead of a name you gave the device, and long reports are shortened so the browser can open them.
+
 ### Fixed
+
+- GameSir Cyclone 2 (`3537:100B`) shows its own name instead of "Xbox 360 Controller for Windows".
+- The RIG WX1 headset (`047F:C05F`) is recognised when Windows lists it as speakers. Its battery level is not supported yet.
 
 - A device on a receiver that Windows only calls "2.4G Wireless Receiver" is listed once, with its model name, instead of twice. Reported with a mouse on `25A7:FA7C`.
 

@@ -197,6 +197,7 @@ pub fn connected_inputs() -> InputScan {
             catalog: profile.map(|profile| profile.name.as_str()),
             confirmed: tac75_name,
             fallback,
+            vid: ids.0,
         });
         let names = [
             Some(name),
@@ -349,6 +350,37 @@ fn raw_controller_names() -> std::collections::BTreeMap<(u16, u16), Option<Strin
             .or_insert_with(|| Some(name.to_owned()));
     }
     names
+}
+
+/// Every connected USB device with a HID interface, including those GearDot does not show, for a
+/// report about a missing device. Bluetooth devices are left out: their owners name them.
+pub fn usb_devices() -> Result<Vec<crate::diagnostics::UsbDevice>, String> {
+    let api = hidapi::HidApi::new().map_err(|error| error.to_string())?;
+    let mut devices = std::collections::BTreeMap::new();
+    for device in api.device_list() {
+        if !matches!(device.bus_type(), hidapi::BusType::Usb) {
+            continue;
+        }
+        let ids = (device.vendor_id(), device.product_id());
+        let entry = devices
+            .entry(ids)
+            .or_insert_with(|| crate::diagnostics::UsbDevice {
+                ids,
+                ..Default::default()
+            });
+        if entry.name.is_none() {
+            entry.name = device
+                .product_string()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+        }
+        let usage = (device.usage_page(), device.usage());
+        if !entry.usages.contains(&usage) {
+            entry.usages.push(usage);
+        }
+    }
+    Ok(devices.into_values().collect())
 }
 
 fn hid_instance_id(path: &str) -> Option<String> {

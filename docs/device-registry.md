@@ -2,7 +2,7 @@
 
 This page is generated from `assets/devices/catalog.json`. Do not edit it by hand: run `GEARDOT_UPDATE_DOCS=1 cargo test` after changing the catalogue.
 
-The registry holds 215 USB endpoints for 144 models. 1 models are verified on hardware, 1 more are partly verified, 24 are reported working and 118 are unverified.
+The registry holds 217 USB endpoints for 146 models. 1 models are verified on hardware, 1 more are partly verified, 25 are reported working and 119 are unverified.
 
 - **Model code** is shared by every receiver and cable of one model.
 - **Battery** names GearDot's built-in reader. *Shared readers* means the bundled BatteryHub, W.D.B.M or HeadsetControl readers, or Windows, supply the level; see [Device compatibility](device-support.md).
@@ -157,6 +157,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | Razer BlackShark V3 | `razer-blackshark-v3` | `1532:057A` | `1532:0579` | Shared readers | Unverified |
 | Razer BlackShark V3 X | `razer-blackshark-v3-x` | `1532:057D` | `1532:057C` | Shared readers | Unverified |
 | Razer Nari | `razer-nari` | `1532:051C` | — | Shared readers | Unverified |
+| RIG WX1 | `rig-wx1` | `047F:C05F` | — | Shared readers | Unverified |
 | ROCCAT Syn Max Air | `roccat-syn-max-air` | `1E7D:3A3F` | — | Shared readers | Unverified |
 | Sony Gold Wireless | `sony-gold-wireless` | `12BA:0035` | — | Shared readers | Unverified |
 | Sony INZONE Buds | `sony-inzone-buds` | `054C:0EC2` | — | Shared readers | Unverified |
@@ -173,6 +174,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | 8BitDo Ultimate 2 Wireless | `8bitdo-ultimate-2-wireless` | `2DC8:310B` | — | Shared readers | Reported |
 | DualSense | `dualsense` | — | `054C:0CE6` | GearDot DualSense USB | Unverified |
 | DualSense Edge | `dualsense-edge` | — | `054C:0DF2` | GearDot DualSense USB | Unverified |
+| GameSir Cyclone 2 | `gamesir-cyclone-2` | — | `3537:100B` | Shared readers | Reported |
 | GameSir G7 Pro 8K PC | `gamesir-g7-pro-8k-pc` | `3537:10C6` | `3537:10C5` | Shared readers | Reported |
 | GameSir Nova family | `gamesir-nova-family` | `3537:1098` | — | Shared readers | Unverified |
 | NVIDIA SHIELD Controller | `nvidia-shield-controller` | — | `0955:7210`, `0955:7214` | Shared readers | Unverified |

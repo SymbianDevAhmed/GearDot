@@ -325,6 +325,52 @@ impl DetailsCard {
         };
     }
 
+    /// Reports a connected device that has no card, and so no card menu to report it from.
+    fn unlisted_device(&mut self, ui: &mut egui::Ui, snapshot: &LiveSnapshot, now: u64) {
+        use wireless_battery_monitor::{devices, diagnostics};
+        if let Some(receiver) = &self.unlisted_request {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.unlisted_request = None;
+                    self.messages[self.page as usize] = match result {
+                        Ok(found) => {
+                            let report = diagnostics::unlisted_report(snapshot, now, &found);
+                            let url = diagnostics::unlisted_report_url(&report);
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            None
+                        }
+                        Err(error) => Some((false, format!("Could not list devices: {error}"))),
+                    };
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.unlisted_request = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.ctx().request_repaint_after(Duration::from_millis(100));
+                }
+            }
+        }
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| {
+            if ui
+                .add_enabled(
+                    self.unlisted_request.is_none(),
+                    egui::Button::new("My device isn't listed…"),
+                )
+                .on_hover_text(
+                    "Connect the device first. Opens a report in your browser with the names and \
+                     model IDs of your USB devices. Nothing is sent until you submit it.",
+                )
+                .clicked()
+            {
+                let (sender, receiver) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = sender.send(devices::usb_devices());
+                });
+                self.unlisted_request = Some(receiver);
+                self.messages[self.page as usize] = None;
+            }
+        });
+    }
+
     pub(super) fn overview(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette(ui);
         let refresh = ui
@@ -464,6 +510,9 @@ impl DetailsCard {
                         ui.add_space(4.0);
                     }
                 });
+        }
+        if !self.demo {
+            self.unlisted_device(ui, &snapshot, now);
         }
         if let Some((source, target)) = reordered {
             let mut ids: Vec<_> = cards
@@ -607,7 +656,7 @@ impl DetailsCard {
                     },
                 );
             }
-            Some(CardAction::ReportOnGitHub) => {
+            Some(CardAction::SendReport) => {
                 let report = wireless_battery_monitor::diagnostics::report_for_device(
                     snapshot,
                     now,
@@ -616,7 +665,6 @@ impl DetailsCard {
                 )
                 .unwrap_or_default();
                 let url = wireless_battery_monitor::diagnostics::device_report_url(
-                    &card.name,
                     card.connection,
                     &report,
                 );

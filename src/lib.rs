@@ -33,6 +33,6 @@ pub mod update;
 pub mod device_links;
 
 /// True for a name that does not identify a model, such as "2.4G Wireless Receiver".
-pub fn generic_device_name(name: &str) -> bool {
-    device_catalog::generic_name(name)
+pub fn generic_device_name(vid: u16, name: &str) -> bool {
+    device_catalog::generic_name(name) || device_catalog::borrowed_xbox_name(vid, name)
 }

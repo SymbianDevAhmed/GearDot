@@ -150,6 +150,16 @@ pub(crate) fn generic_name(name: &str) -> bool {
     words.peek().is_none() || words.all(|word| GENERIC_WORDS.contains(&word))
 }
 
+/// The name Windows gives any pad that uses its Xbox 360 driver. Only Microsoft's own pads are
+/// really called that, so on another vendor's USB ID it says nothing about the model.
+pub(crate) fn borrowed_xbox_name(vid: u16, name: &str) -> bool {
+    vid != 0x045e
+        && name
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("xbox 360 controller")
+}
+
 pub(crate) fn generic_gamepad_name(name: &str) -> bool {
     let name = name.trim().to_ascii_lowercase();
     [
@@ -188,17 +198,20 @@ pub(crate) struct NameSources<'a> {
     pub confirmed: Option<&'a str>,
     /// Shown when nothing else names the device.
     pub fallback: &'a str,
+    /// The USB vendor ID, or 0 when unknown.
+    pub vid: u16,
 }
 
 /// Picks the display name: a specific name from the device or Windows, then the registry name,
 /// then any generic name, so a "USB Receiver" never hides a known model.
 pub(crate) fn display_name<'a>(sources: &NameSources<'a>) -> &'a str {
-    let specific = |name: &Option<&'a str>| name.filter(|name| !generic_name(name));
+    let generic = |name: &str| generic_name(name) || borrowed_xbox_name(sources.vid, name);
+    let specific = |name: &Option<&'a str>| name.filter(|name| !generic(name));
     let windows_specific = sources
         .windows
         .iter()
         .map(String::as_str)
-        .find(|name| !generic_name(name));
+        .find(|name| !generic(name));
     let windows_any = sources
         .windows
         .iter()
@@ -403,6 +416,7 @@ mod tests {
             product: Some("2.4G Mouse"),
             catalog: Some("VXE MAD R series"),
             fallback: "USB mouse",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "VXE MAD R series");
@@ -415,6 +429,7 @@ mod tests {
             windows: &names,
             catalog: Some("Razer wireless receiver"),
             fallback: "USB mouse",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "Razer Viper V3 Pro");
@@ -422,9 +437,30 @@ mod tests {
             product: Some("Logitech G Pro Wireless"),
             catalog: Some("Logitech LIGHTSPEED receiver"),
             fallback: "USB mouse",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "Logitech G Pro Wireless");
+    }
+
+    #[test]
+    fn another_vendors_pad_is_not_named_after_the_xbox_driver() {
+        let windows = windows(&["Xbox 360 Controller for Windows"]);
+        let name = |vid, pid| {
+            display_name(&NameSources {
+                raw: Some("Xbox 360 Controller for Windows"),
+                windows: &windows,
+                product: None,
+                catalog: lookup(vid, pid).map(|profile| profile.name.as_str()),
+                confirmed: None,
+                fallback: "USB controller",
+                vid,
+            })
+        };
+        assert_eq!(name(0x3537, 0x100b), "GameSir Cyclone 2");
+        assert_eq!(name(0x045e, 0x028e), "Xbox 360 Controller for Windows");
+        // Without a registry entry, the Windows name is still better than none.
+        assert_eq!(name(0x3537, 0xffff), "Xbox 360 Controller for Windows");
     }
 
     #[test]
@@ -433,6 +469,7 @@ mod tests {
         let sources = NameSources {
             windows: &names,
             fallback: "USB mouse",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "Wireless Mouse");
@@ -440,12 +477,14 @@ mod tests {
         let sources = NameSources {
             windows: &names,
             fallback: "USB mouse",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "USB mouse");
         let sources = NameSources {
             product: Some("2.4G Mouse"),
             fallback: "USB mouse",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "2.4G Mouse");
@@ -458,6 +497,7 @@ mod tests {
             raw: Some("Controller (Xbox One For Windows)"),
             windows: &names,
             fallback: "USB controller",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "GameSir G7 Pro");
@@ -465,6 +505,7 @@ mod tests {
         let sources = NameSources {
             raw: Some("Controller (Xbox One For Windows)"),
             fallback: "USB controller",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "Controller (Xbox One For Windows)");
@@ -478,6 +519,7 @@ mod tests {
             product: Some("USB Keyboard"),
             confirmed: Some("Akko TAC75 HE"),
             fallback: "USB keyboard",
+            vid: 0,
             ..NameSources::default()
         };
         assert_eq!(display_name(&sources), "Akko TAC75 HE");
