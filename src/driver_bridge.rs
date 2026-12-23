@@ -381,16 +381,18 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
                     && devices[index].usb_ids.is_some()
                     && devices[index].usb_ids == new.usb_ids
                 {
-                    // Keep a useful Windows name, including user-visible aliases.
+                    // Keep a useful Windows name, including user-visible aliases. A generic one
+                    // must go: the next reader finds this device again by its model name.
                     let name = devices[index].name.to_ascii_lowercase();
-                    if [
-                        "usb mouse",
-                        "usb keyboard",
-                        "usb controller",
-                        "xinput controller",
-                    ]
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
+                    if wireless_battery_monitor::generic_device_name(&name)
+                        || [
+                            "usb mouse",
+                            "usb keyboard",
+                            "usb controller",
+                            "xinput controller",
+                        ]
+                        .iter()
+                        .any(|prefix| name.starts_with(prefix))
                     {
                         devices[index].name.clone_from(&new.name);
                     }
@@ -941,6 +943,68 @@ mod tests {
         assert_eq!(inventory[0].name, "Office mouse");
         assert_eq!(inventory[0].connection(), Connection::Dongle);
         assert_eq!(inventory[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn a_generic_receiver_name_does_not_list_one_mouse_twice() {
+        // Reported with a mouse on 25A7:FA7C: Windows only knows the receiver's name, and both
+        // bundled readers know the model.
+        let mut windows = reading("2.4G Wireless Receiver")
+            .into_device("windows-")
+            .unwrap();
+        windows.battery = None;
+        let id = windows.id.clone();
+        let mut inventory = vec![windows];
+        merge(
+            &mut inventory,
+            vec![reading("Fantech Helios Go XD5")],
+            "batteryhub-",
+        );
+        merge(
+            &mut inventory,
+            vec![reading("Fantech Helios Go XD5")],
+            "wdbm-",
+        );
+        assert_eq!(inventory.len(), 1);
+        assert_eq!(inventory[0].name, "Fantech Helios Go XD5");
+        assert_eq!(inventory[0].id, id);
+        assert_eq!(inventory[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn separate_devices_with_one_usb_id_all_stay_listed() {
+        // Two receivers of the same model: a reading cannot be assigned, but both are shown.
+        let mut first = reading("2.4G Wireless Receiver")
+            .into_device("windows-")
+            .unwrap();
+        first.battery = None;
+        first.container = Some("receiver-1".into());
+        let mut second = first.clone();
+        second.id = "second-receiver".into();
+        second.container = Some("receiver-2".into());
+        let mut inventory = vec![first, second];
+        for provider in ["batteryhub-", "wdbm-"] {
+            merge(
+                &mut inventory,
+                vec![reading("Fantech Helios Go XD5")],
+                provider,
+            );
+        }
+        assert_eq!(inventory.len(), 2);
+
+        // Two models behind one receiver, each found by a different reader.
+        let mut shared = reading("2.4G Wireless Receiver")
+            .into_device("windows-")
+            .unwrap();
+        shared.battery = None;
+        let mut inventory = vec![shared];
+        merge(&mut inventory, vec![reading("Mouse A")], "batteryhub-");
+        merge(&mut inventory, vec![reading("Mouse B")], "wdbm-");
+        let names: Vec<_> = inventory
+            .iter()
+            .map(|device| device.name.as_str())
+            .collect();
+        assert_eq!(names, ["Mouse A", "Mouse B"]);
     }
 
     #[test]

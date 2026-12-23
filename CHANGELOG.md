@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A device on a receiver that Windows only calls "2.4G Wireless Receiver" is listed once, with its model name, instead of twice. Reported with a mouse on `25A7:FA7C`.
+
 ## 1.1.0 — 2026-12-22
 
 **Why 1.1.0 and not 1.0.1:** a patch number (1.0.x) is for fixes only. This release adds features, removes the CPU, GPU and RAM readings and changes the settings file, so it is a minor version. Settings from 1.0.0 are upgraded automatically, and a copy of the old file is kept.
