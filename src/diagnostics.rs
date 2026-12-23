@@ -503,7 +503,8 @@ mod tests {
     #[test]
     fn the_github_template_offers_the_prefilled_answer() {
         let template = include_str!("../.github/ISSUE_TEMPLATE/device-report.yml");
-        assert!(template.contains(&format!("- {NOT_SHOWN}\n")));
+        let option = format!("- {NOT_SHOWN}");
+        assert!(template.lines().any(|line| line.trim() == option));
         assert!(template.contains("id: result"));
     }
 
