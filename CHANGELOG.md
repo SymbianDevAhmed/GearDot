@@ -13,6 +13,9 @@
 ### Fixed
 
 - GameSir Cyclone 2 (`3537:100B`) shows its own name instead of "Xbox 360 Controller for Windows".
+- A device plugged into a USB hub no longer takes the hub's name, such as "USB2.1 Hub".
+- A controller with keyboard or mouse interfaces is listed once.
+- The `25A7:FA17` receiver, used by the Keycool KC-84, is listed as a wireless keyboard instead of a mouse. Its battery level is not supported yet.
 - The RIG WX1 headset (`047F:C05F`) is recognised when Windows lists it as speakers. Its battery level is not supported yet.
 
 - A device on a receiver that Windows only calls "2.4G Wireless Receiver" is listed once, with its model name, instead of twice. Reported with a mouse on `25A7:FA7C`.

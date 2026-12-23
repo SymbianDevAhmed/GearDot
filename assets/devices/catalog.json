@@ -83,6 +83,7 @@
   {"id": "258A:002F", "name": "SinoWealth wireless mouse", "kind": "Mouse", "receiver": true, "status": "reported", "evidence": "BatteryHub C++ README (vendor/wdbm-cpp): marked tested in the support table (Redragon M602-KS)"},
   {"id": "25A7:FA07", "name": "Areson wireless mouse", "kind": "Mouse", "receiver": true, "status": "reported", "evidence": "BatteryHub C++ README (vendor/wdbm-cpp): listed under Tested on real hardware (Redragon M915RGB-WL)"},
   {"id": "25A7:FA08", "name": "Areson wireless mouse", "kind": "Mouse", "receiver": true},
+  {"id": "25A7:FA17", "name": "Areson wireless keyboard", "kind": "Keyboard", "receiver": true},
   {"id": "28DE:1142", "name": "Steam Controller (2015)", "kind": "Gamepad", "receiver": true},
   {"id": "28DE:1302", "name": "Steam Controller (2026)", "kind": "Gamepad"},
   {"id": "28DE:1304", "name": "Steam Controller (2026)", "kind": "Gamepad", "receiver": true},

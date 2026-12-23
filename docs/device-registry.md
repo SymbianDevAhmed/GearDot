@@ -2,7 +2,7 @@
 
 This page is generated from `assets/devices/catalog.json`. Do not edit it by hand: run `GEARDOT_UPDATE_DOCS=1 cargo test` after changing the catalogue.
 
-The registry holds 217 USB endpoints for 146 models. 1 models are verified on hardware, 1 more are partly verified, 25 are reported working and 119 are unverified.
+The registry holds 218 USB endpoints for 147 models. 1 models are verified on hardware, 1 more are partly verified, 25 are reported working and 120 are unverified.
 
 - **Model code** is shared by every receiver and cable of one model.
 - **Battery** names GearDot's built-in reader. *Shared readers* means the bundled BatteryHub, W.D.B.M or HeadsetControl readers, or Windows, supply the level; see [Device compatibility](device-support.md).
@@ -91,6 +91,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | Model | Model code | Receiver IDs | Cable IDs | Battery | Status |
 |---|---|---|---|---|---|
 | Akko Air 01 | `akko-air-01` | `3151:5006` | — | Shared readers | Reported |
+| Areson wireless keyboard | `areson-wireless-keyboard` | `25A7:FA17` | — | Shared readers | Unverified |
 | BY wireless keyboard | `by-wireless-keyboard` | `3554:FA09`, `3554:FB40`, `41E4:2001` | — | Shared readers | Unverified |
 | CHERRY MX 3.0S Wireless | `cherry-mx-3-0s-wireless` | `046A:00EA` | `046A:00E3` | Shared readers | Reported |
 | Evision keyboard | `evision-keyboard` | — | `320F:5055` | Shared readers | Unverified |

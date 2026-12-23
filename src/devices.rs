@@ -144,9 +144,14 @@ pub fn connected_inputs() -> InputScan {
         if matches!(reader, Reader::G435 | Reader::MadR) {
             continue;
         }
-        let usb = nodes
-            .iter()
-            .find(|(_, id)| id.starts_with(r"usb\vid_") && !id.contains("&mi_"));
+        let own_nodes =
+            crate::usb_inventory::own_node_count(nodes.iter().map(|(_, id)| id.as_str()));
+        let own_nodes = &nodes[..own_nodes];
+        let whole_device = |id: &String| id.starts_with(r"usb\vid_") && !id.contains("&mi_");
+        let usb = own_nodes
+            .last()
+            .filter(|(_, id)| whole_device(id))
+            .or_else(|| nodes.iter().find(|(_, id)| whole_device(id)));
         if usb.as_ref().is_some_and(|(_, id)| {
             let audio_id = crate::preferences::local_id("audio-", id.as_bytes());
             devices.iter().any(|device| device.id == audio_id)
@@ -161,9 +166,8 @@ pub fn connected_inputs() -> InputScan {
             .or(bus_name.as_deref())
             .or(product_name);
         let profile = profile.filter(|profile| profile.matches_kind(kind));
-        let windows_names: Vec<String> = nodes
+        let windows_names: Vec<String> = own_nodes
             .iter()
-            .take_while(|(_, id)| id.starts_with(r"hid\") || id.starts_with(r"usb\vid_"))
             .flat_map(|(node, _)| {
                 [
                     node_string(*node, &DEVPKEY_Device_FriendlyName),
