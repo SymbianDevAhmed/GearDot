@@ -6,6 +6,8 @@
 
 - **My device isn't listed…** in Devices opens a report with the names and model IDs of your connected USB devices, so support for a missing device can be added. Bluetooth devices and serial numbers are left out.
 
+- **Read Logitech G435 battery** in Settings → Device profiles, for the older G435 receiver (`046D:0ACB`). It is off by default and appears only when that receiver is connected. Each read pauses the headset's sound and microphone for a second or two, so GearDot reads it at most every 15 minutes and only while no sound is playing. The level is an estimate from the battery voltage. Not yet tried on a real headset with GearDot.
+
 ### Changed
 
 - **Send report…** in a device's menu replaces **Report on GitHub…**. It uses the detected device name instead of a name you gave the device, and long reports are shortened so the browser can open them.

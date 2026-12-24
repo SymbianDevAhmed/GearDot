@@ -400,6 +400,8 @@ pub struct Settings {
     pub independent_displays: bool,
     pub display_settings: std::collections::BTreeMap<String, DisplaySettings>,
     pub controller_vibration: bool,
+    /// Read the older Logitech G435 receiver, which stops its sound for a second or two.
+    pub read_older_g435: bool,
     pub connection_icons: bool,
     pub taskbar_background: bool,
     pub taskbar_mode: TaskbarMode,
@@ -460,6 +462,7 @@ impl Default for Settings {
             independent_displays: false,
             display_settings: Default::default(),
             controller_vibration: false,
+            read_older_g435: false,
             connection_icons: false,
             taskbar_background: false,
             taskbar_mode: TaskbarMode::Standard,

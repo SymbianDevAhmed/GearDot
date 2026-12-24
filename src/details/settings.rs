@@ -535,7 +535,20 @@ impl DetailsCard {
             );
         });
         settings_group(ui, "Device profiles", |ui| {
-            let cards = self.device_cards(self.palette(ui), &current_snapshot(), unix_now());
+            let snapshot = current_snapshot();
+            let older_g435 = snapshot
+                .connected_inputs(unix_now())
+                .iter()
+                .any(|device| device.usb_ids == Some(crate::driver_bridge::OLDER_G435));
+            if older_g435 || self.settings.read_older_g435 {
+                check(
+                    ui,
+                    &mut self.settings.read_older_g435,
+                    "Read Logitech G435 battery",
+                    "This G435 receiver can only be read by pausing the headset's sound and microphone for a second or two. GearDot does it at most every 15 minutes, and only while no sound is playing. If the headset stops responding, unplug the receiver and plug it back in.",
+                );
+            }
+            let cards = self.device_cards(self.palette(ui), &snapshot, unix_now());
             if cards.is_empty() {
                 ui.label("Connect a device to see its profile here.");
             }

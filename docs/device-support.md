@@ -110,7 +110,7 @@ Shared chipsets such as CompX, Rongyuan, SONiX and Telink can expose the same US
 
 | Brand | Model or family | Connection for battery readings |
 |---|---|---|
-| Logitech | G321, G435, G533, G735 and G PRO X 2 | Matching LIGHTSPEED receiver. G435 `046D:0ADF` is a voltage-based estimate. |
+| Logitech | G321, G435, G533, G735 and G PRO X 2 | Matching LIGHTSPEED receiver. G435 `046D:0ADF` is a voltage-based estimate. The older G435 receiver `046D:0ACB` is read only after turning on **Read Logitech G435 battery** in Settings, because each read pauses its sound for a second or two. |
 | ASTRO | A50 Gen 3/4/5 and A50 X | Supported base station in PC mode. |
 | Sony | INZONE H5, H9 II and INZONE Buds | Supported 2.4 GHz receivers. |
 | SteelSeries | Arctis 1/7/7+/9, Nova 3P/5/7/Pro Wireless/Pro Omni/Elite and GameBuds / GameBuds X | Supported receiver or base station. GameBuds receivers `1038:230A` and `1038:2317`. |

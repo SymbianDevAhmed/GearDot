@@ -498,12 +498,13 @@ impl TrayApp {
         let proxy = self.proxy.clone();
         let epoch = self.epoch;
         let calibrations = self.settings.hid_calibrations.clone();
+        let read_older_g435 = self.settings.read_older_g435;
         if let Err(error) = std::thread::Builder::new()
             .name("input-probe".into())
             .spawn(move || {
                 let mut scan = devices::connected_inputs();
                 let _ = proxy.send_event(Event::WindowsInputs(epoch, false, scan.devices.clone()));
-                let cached_phone = crate::driver_bridge::poll(&mut scan.devices);
+                let cached_phone = crate::driver_bridge::poll(&mut scan.devices, read_older_g435);
                 crate::hid_discovery::apply(&mut scan.devices, &calibrations);
                 let _ = proxy.send_event(Event::Inputs(epoch, scan, cached_phone));
             })
@@ -600,7 +601,9 @@ impl TrayApp {
         }
         self.alerts_muted = muted;
         if updated != self.settings {
-            if updated.hid_calibrations != self.settings.hid_calibrations {
+            if updated.hid_calibrations != self.settings.hid_calibrations
+                || updated.read_older_g435 != self.settings.read_older_g435
+            {
                 self.rescan_inputs = true;
             }
             let interval_changed = updated.refresh_seconds != self.settings.refresh_seconds

@@ -482,6 +482,23 @@ pub fn poll_g435_adf() -> Vec<DeviceStatus> {
     ctx.out
 }
 
+/// Reads the older G435 receiver (046D:0ACB), only when GearDot's user has turned this on: the
+/// read stops the headset's sound and microphone for a second or two. Empty = sound was playing at
+/// some point in about three seconds, so the receiver was not touched.
+pub fn poll_g435_acb() -> Vec<DeviceStatus> {
+    in_mta(|| {
+        for _ in 0..10 {
+            if drivers::logitech_g435::audio_busy() {
+                return Vec::new();
+            }
+            crate::util::sleep_ms(100);
+        }
+        let mut ctx = PollContext::default();
+        drivers::logitech_g435::poll_acb(&mut ctx);
+        ctx.out
+    })
+}
+
 /// Queries every supported device, enumerating them first. Blocking (a second or two); call from a
 /// worker thread.
 pub fn poll_all_devices() -> Vec<DeviceStatus> {

@@ -1,12 +1,13 @@
 //! Normalize readings from vendor backends before matching the Windows device list.
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 use wireless_battery_monitor::battery::Connection;
 use wireless_battery_monitor::preferences::{
     local_id, normalized_device_name, CachedPhoneBattery, EarbudBatteries, InputBattery,
     InputCharge, InputKind, InputPeripheral, InputStatus, PartBattery,
 };
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Reading {
     key: String,
@@ -478,8 +479,10 @@ impl HeadsetControlDevice {
 }
 
 #[cfg(windows)]
-pub fn poll(devices: &mut Vec<InputPeripheral>) -> Option<CachedPhoneBattery> {
-    use std::time::Duration;
+pub fn poll(
+    devices: &mut Vec<InputPeripheral>,
+    read_older_g435: bool,
+) -> Option<CachedPhoneBattery> {
     let exe = std::env::current_exe().ok()?;
     let mut cached_phone = None;
     let sources = [
@@ -551,6 +554,11 @@ pub fn poll(devices: &mut Vec<InputPeripheral>) -> Option<CachedPhoneBattery> {
     });
     let sony = from_batteryhub(batteryhub::device::poll_sony_headsets());
     merge(devices, sony, "batteryhub-");
+    merge(
+        devices,
+        older_g435(devices, read_older_g435, &exe),
+        "batteryhub-",
+    );
     // Use the packaged executable at an absolute path. No search on PATH or runtime download.
     let result = crate::bluetooth::run_probe::<HeadsetControlResponse>(
         &exe.with_file_name("HeadsetControl.exe"),
@@ -592,9 +600,94 @@ impl Reading {
     }
 }
 
+/// The Logitech G435 receiver that only answers while its sound is stopped.
+pub(crate) const OLDER_G435: (u16, u16) = (0x046d, 0x0acb);
+
+/// When to read that receiver again, and the level to show until then.
+#[derive(Default)]
+struct OlderG435 {
+    next: Option<Instant>,
+    last: Option<(Instant, Reading)>,
+}
+
+impl OlderG435 {
+    /// Each read stops the sound, so even a failed one is not repeated soon.
+    const AFTER_READ: Duration = Duration::from_secs(15 * 60);
+    const AFTER_SOUND: Duration = Duration::from_secs(60);
+    const KEEP_LEVEL: Duration = Duration::from_secs(2 * 60 * 60);
+
+    fn due(&self, now: Instant) -> bool {
+        self.next.is_none_or(|next| now >= next)
+    }
+
+    /// `readings` is empty when sound was playing and the receiver was left alone.
+    fn record(&mut self, readings: std::io::Result<Vec<Reading>>, now: Instant) {
+        let Ok(readings) = readings else {
+            self.next = Some(now + Self::AFTER_READ);
+            return;
+        };
+        let Some(reading) = readings.into_iter().find(|r| (r.vid, r.pid) == OLDER_G435) else {
+            self.next = Some(now + Self::AFTER_SOUND);
+            return;
+        };
+        self.next = Some(now + Self::AFTER_READ);
+        if !reading.connected {
+            self.last = None;
+        } else if reading.percent >= 0 {
+            self.last = Some((now, reading));
+        }
+    }
+
+    fn level(&self, now: Instant) -> Option<Reading> {
+        self.last
+            .as_ref()
+            .filter(|(at, _)| now.duration_since(*at) < Self::KEEP_LEVEL)
+            .map(|(_, reading)| reading.clone())
+    }
+}
+
+#[cfg(windows)]
+fn older_g435(devices: &[InputPeripheral], enabled: bool, exe: &std::path::Path) -> Vec<Reading> {
+    static STATE: std::sync::Mutex<OlderG435> = std::sync::Mutex::new(OlderG435 {
+        next: None,
+        last: None,
+    });
+    let mut state = STATE.lock().unwrap_or_else(|error| error.into_inner());
+    if !enabled || !devices.iter().any(|d| d.usb_ids == Some(OLDER_G435)) {
+        *state = OlderG435::default();
+        return Vec::new();
+    }
+    if state.due(Instant::now()) {
+        // A full conversation, including leaving the receiver's special mode, fits well inside
+        // this limit. Stopping it halfway would leave the headset silent until it is replugged.
+        let result = crate::bluetooth::run_probe(
+            exe,
+            &["--older-g435-probe"],
+            Duration::from_secs(40),
+            16 * 1024,
+            None,
+        );
+        let outcome = match &result {
+            Ok(readings) => {
+                let readings: &Vec<Reading> = readings;
+                match readings.first() {
+                    None => "sound is playing, not read".to_owned(),
+                    Some(r) if !r.connected => "headset is off".to_owned(),
+                    Some(r) if r.percent < 0 => "no answer".to_owned(),
+                    Some(r) => format!("{} mV", r.millivolts),
+                }
+            }
+            Err(error) => error.to_string(),
+        };
+        let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+            .event("device driver", &format!("Older G435 receiver: {outcome}"));
+        state.record(result, Instant::now());
+    }
+    state.level(Instant::now()).into_iter().collect()
+}
+
 #[cfg(windows)]
 pub fn g435_fallback() -> Option<wireless_battery_monitor::battery::BatteryReading> {
-    use std::time::Duration;
     use wireless_battery_monitor::battery::{BatteryReading, Connection};
     let exe = std::env::current_exe().ok()?;
     for (executable, argument, driver) in [
@@ -684,6 +777,7 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
     }
     let devices = match probe {
         "--batteryhub-g435-probe" => batteryhub::device::poll_g435_adf(),
+        "--older-g435-probe" => batteryhub::device::poll_g435_acb(),
         "--moto-buds-probe" => batteryhub::device::poll_earbuds(false),
         "--baseus-probe" => batteryhub::device::poll_earbuds(true),
         _ => batteryhub::poll_all_devices(),
@@ -1185,5 +1279,88 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].connection(), Connection::Dongle);
         assert_eq!(devices[0].battery.unwrap().percent, 64);
+    }
+
+    #[test]
+    fn older_g435_is_read_rarely_and_never_while_sound_plays() {
+        let start = Instant::now();
+        let minutes = |count: u64| start + Duration::from_secs(count * 60);
+        let level = |percent| Reading {
+            key: "g435:0acb".into(),
+            name: "Logitech G435".into(),
+            kind: "headset".into(),
+            percent,
+            millivolts: 3798,
+            connected: true,
+            vid: OLDER_G435.0,
+            pid: OLDER_G435.1,
+            ..Reading::default()
+        };
+        let mut state = OlderG435::default();
+        assert!(state.due(start));
+
+        // Sound was playing: nothing was sent, so it may look again in a minute.
+        state.record(Ok(Vec::new()), start);
+        assert!(!state.due(start + Duration::from_secs(59)));
+        assert!(state.due(minutes(1)));
+        assert!(state.level(minutes(1)).is_none());
+
+        state.record(Ok(vec![level(55)]), minutes(1));
+        assert!(!state.due(minutes(15)));
+        assert!(state.due(minutes(16)));
+
+        // The level stays while sound plays or a read fails, but not for hours.
+        state.record(Ok(Vec::new()), minutes(16));
+        state.record(Ok(vec![level(-1)]), minutes(17));
+        assert!(!state.due(minutes(31)));
+        state.record(Err(std::io::Error::other("timed out")), minutes(32));
+        assert!(!state.due(minutes(46)));
+        assert_eq!(state.level(minutes(120)).unwrap().percent, 55);
+        assert!(state.level(minutes(121)).is_none());
+
+        state.record(
+            Ok(vec![Reading {
+                connected: false,
+                ..level(-1)
+            }]),
+            minutes(47),
+        );
+        assert!(state.level(minutes(47)).is_none());
+        assert!(!state.due(minutes(61)));
+    }
+
+    #[test]
+    fn older_g435_level_joins_the_windows_headset() {
+        let mut devices = vec![InputPeripheral {
+            container: None,
+            earbuds: None,
+            id: "audio-g435".into(),
+            name: "Headphones (G435 Wireless Gaming Headset)".into(),
+            kind: InputKind::Headset,
+            status: InputStatus::Usb,
+            connection_override: None,
+            usb_ids: Some(OLDER_G435),
+            battery: None,
+        }];
+        merge(
+            &mut devices,
+            vec![Reading {
+                key: "g435:0acb".into(),
+                name: "Logitech G435".into(),
+                kind: "headset".into(),
+                via: "2.4 GHz receiver".into(),
+                percent: 55,
+                millivolts: 3798,
+                connected: true,
+                vid: OLDER_G435.0,
+                pid: OLDER_G435.1,
+                ..Reading::default()
+            }],
+            "batteryhub-",
+        );
+        assert_eq!(devices.len(), 1);
+        let battery = devices[0].battery.unwrap();
+        assert_eq!((battery.percent, battery.estimated), (55, true));
+        assert_eq!(devices[0].connection(), Connection::Dongle);
     }
 }

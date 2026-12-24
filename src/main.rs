@@ -62,6 +62,7 @@ fn main() {
         matches!(
             arg.as_str(),
             "--batteryhub-g435-probe"
+                | "--older-g435-probe"
                 | "--batteryhub-probe"
                 | "--moto-buds-probe"
                 | "--baseus-probe"
