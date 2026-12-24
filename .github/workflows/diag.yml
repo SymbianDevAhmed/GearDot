@@ -18,44 +18,12 @@ jobs:
       - name: Without the fix
         shell: bash
         run: |
+          set +e +o pipefail
           sed -i 's/^    keep_runtime_loaded();$//' src/devices.rs
           for i in 1 2 3; do cargo test --locked --lib scans_can_be_repeated -- --nocapture 2>&1 | tail -12; echo "RESULT without fix: ${PIPESTATUS[0]}"; done
       - name: With the fix
         shell: bash
         run: |
+          set +e +o pipefail
           git checkout src/devices.rs
           for i in 1 2 3; do cargo test --locked --lib scans_can_be_repeated -- --nocapture 2>&1 | tail -8; echo "RESULT with fix: ${PIPESTATUS[0]}"; done
-  symbol:
-    runs-on: windows-latest
-    env:
-      CARGO_PROFILE_RELEASE_STRIP: "false"
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/checkout@v5
-        with:
-          ref: 1894ba25300bbed2a35e4c359e20d31ef0b514ac
-          path: old
-          fetch-depth: 0
-        continue-on-error: true
-      - shell: bash
-        run: |
-          ls old || true
-      - uses: actions/download-artifact@v6
-        with:
-          run-id: 51594035301
-          name: GearDot-windows-x64
-          path: art
-          github-token: ${{ github.token }}
-      - name: Crash site in the shipped program
-        shell: bash
-        run: |
-          python .github/diag/site.py art shipped.exe
-          "/c/Program Files/LLVM/bin/llvm-objdump" -d --no-show-raw-insn --start-address=0x140416960 --stop-address=0x140416A40 shipped.exe | tail -70
-      - name: Rebuild with symbols
-        shell: bash
-        run: |
-          rustup default stable
-          cd old && cargo build --locked --release --bins 2>&1 | tail -3
-          cd .. && python .github/diag/match.py shipped.exe old/target/release > addr.txt; cat addr.txt
-          "/c/Program Files/LLVM/bin/llvm-symbolizer" --obj="$(sed -n 1p addr.txt)" --inlines "$(sed -n 2p addr.txt)"
