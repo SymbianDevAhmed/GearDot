@@ -195,6 +195,7 @@ impl WidgetMenu {
 
 impl TrayApp {
     pub fn run(show_on_start: bool) -> Result<(), Box<dyn std::error::Error>> {
+        crate::runtime::log_crashes();
         let _ = Log::Monitor.event("lifecycle", concat!("Started v", env!("CARGO_PKG_VERSION")));
         let event_loop = EventLoop::<Event>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();
@@ -1413,6 +1414,16 @@ impl ApplicationHandler<Event> for TrayApp {
                                     .event("bluetooth", "Connected-device probe responded");
                             }
                             if readings != self.snapshot.bluetooth {
+                                if readings.len() != self.snapshot.bluetooth.len() {
+                                    let _ = Log::Monitor.event(
+                                        "bluetooth",
+                                        &format!(
+                                            "Windows reports {} connected (was {})",
+                                            readings.len(),
+                                            self.snapshot.bluetooth.len()
+                                        ),
+                                    );
+                                }
                                 // The native probe just confirmed that these Bluetooth devices are gone.
                                 let previous = &self.snapshot.bluetooth;
                                 self.snapshot.input_peripherals.retain(|device| {
