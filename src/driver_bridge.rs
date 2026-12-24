@@ -206,7 +206,9 @@ impl Reading {
                 .chars()
                 .filter(|c| !c.is_control())
                 .take(100)
-                .collect(),
+                .collect::<String>()
+                .trim_end_matches('\u{FFFD}')
+                .to_owned(),
             kind,
             status,
             connection_override: (self.asleep || status.level_label().is_some())
@@ -507,6 +509,9 @@ pub fn poll(
         let baseus = scope.spawn(|| read_earbuds("--baseus-probe"));
         let huawei = scope.spawn(|| read_earbuds("--huawei-earbuds-probe"));
         let soundcore = scope.spawn(|| read_earbuds("--soundcore-earbuds-probe"));
+        // AirPods and Beats only announce their level now and then, so GearDot itself listens: a
+        // new process for every scan would forget the level whenever one short scan hears nothing.
+        let mut apple = Some(scope.spawn(|| from_batteryhub(batteryhub::device::poll_airpods())));
         for (path, arg, prefix) in sources {
             match crate::bluetooth::run_probe::<Vec<Reading>>(
                 &path,
@@ -531,6 +536,15 @@ pub fn poll(
                     let _ = wireless_battery_monitor::diagnostics::Log::Monitor
                         .event("device driver", &format!("{prefix}: {error}"));
                 }
+            }
+            // Before the C++ probe, which starts afresh each time and may have heard one side only.
+            match apple.take().map(|task| task.join()) {
+                Some(Ok(readings)) => merge(devices, readings, "batteryhub-"),
+                Some(Err(_)) => {
+                    let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+                        .event("device driver", "AirPods: listener stopped");
+                }
+                None => {}
             }
         }
         for (family, prefix, task) in [

@@ -101,7 +101,9 @@ fn text(buffer: &[u16]) -> String {
         .iter()
         .position(|&unit| unit == 0)
         .unwrap_or(buffer.len());
+    // Windows can cut a long name in the middle of a letter, which leaves a "\u{FFFD}" at its end.
     String::from_utf16_lossy(&buffer[..length])
+        .trim_end_matches('\u{FFFD}')
         .trim()
         .to_owned()
 }
@@ -505,6 +507,12 @@ mod tests {
         let mut device = Device::default();
         device.observe(true, true, None, Some((10, 0)));
         assert_eq!(device.reading().unwrap().percent, Some(0));
+    }
+
+    #[test]
+    fn a_name_cut_inside_a_letter_loses_only_the_broken_letter() {
+        let name: Vec<u16> = "AirPods Pro خاص\u{FFFD}\0".encode_utf16().collect();
+        assert_eq!(text(&name), "AirPods Pro خاص");
     }
 
     #[test]

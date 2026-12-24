@@ -14,6 +14,8 @@
 
 ### Fixed
 
+- AirPods and Beats keep their battery level between announcements. Each scan started from nothing, so the level, and the taskbar widget with it, vanished whenever the earbuds stayed quiet for a few seconds. The last level now stays for up to 5 minutes while Windows reports them connected.
+- A Bluetooth name that Windows cut in the middle of a letter no longer ends in "�".
 - GameSir Cyclone 2 (`3537:100B`) shows its own name instead of "Xbox 360 Controller for Windows".
 - A device plugged into a USB hub no longer takes the hub's name, such as "USB2.1 Hub".
 - A controller with keyboard or mouse interfaces is listed once.

@@ -659,7 +659,8 @@ fn poll_with(colls: Vec<HidColl>) -> Vec<DeviceStatus> {
     drivers::rog_omni::poll(&mut ctx);
     drivers::machenike::poll(&mut ctx);
     drivers::playstation::poll(&mut ctx);
-    drivers::airpods::poll(&mut ctx);
+    // AirPods and Beats: GearDot calls poll_airpods in its long-running process, so what was heard
+    // earlier still counts. This read runs in a new process every time.
     drivers::bluetooth::poll(&mut ctx);
     poll_additional_readers(&mut ctx);
     drivers::generic::poll(&mut ctx);
