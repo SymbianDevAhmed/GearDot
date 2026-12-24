@@ -27,6 +27,19 @@ pub fn read(kind: DeviceKind) -> Result<BatteryReading, BatteryError> {
     })
 }
 
+/// Keeps the Windows Runtime loaded for as long as this process runs.
+///
+/// Each scan runs on its own thread and leaves COM at the end. When no other thread uses COM,
+/// Windows then unloads its libraries, but the `windows` crate still holds pointers into them, so
+/// the next scan crashed: <https://github.com/microsoft/windows-rs/issues/1169>.
+pub fn keep_runtime_loaded() {
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    KEPT.call_once(|| {
+        // Never released, on purpose: Windows cleans up when the process ends.
+        let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
+    });
+}
+
 pub struct InputScan {
     pub devices: Vec<crate::preferences::InputPeripheral>,
     pub hid_error: Option<String>,
@@ -40,6 +53,7 @@ pub fn connected_inputs() -> InputScan {
     use hidapi::{BusType, HidApi};
     use windows_sys::Win32::UI::Input::XboxController::*;
 
+    keep_runtime_loaded();
     let (mut devices, audio_error) = match audio::connected_headsets() {
         Ok(headsets) => (headsets, None),
         Err(error) => (Vec::new(), Some(error.to_string())),
@@ -501,4 +515,15 @@ fn container_key(node: u32) -> Option<String> {
         return None;
     }
     crate::preferences::device_container_key(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Alone in its process this crashed on the second scan on PCs where nothing else uses COM.
+    #[test]
+    fn scans_can_be_repeated_on_new_threads() {
+        for _ in 0..3 {
+            std::thread::spawn(super::connected_inputs).join().unwrap();
+        }
+    }
 }

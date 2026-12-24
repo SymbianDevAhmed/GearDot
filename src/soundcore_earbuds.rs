@@ -106,6 +106,7 @@ pub mod windows {
     }
 
     pub fn probe(address: u64, name: &str) -> Option<EarbudBatteries> {
+        wireless_battery_monitor::devices::keep_runtime_loaded();
         let vendor = if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok() {
             let service = vendor_service(address);
             unsafe { RoUninitialize() };
