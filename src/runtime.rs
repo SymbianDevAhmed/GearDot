@@ -7,10 +7,6 @@ use std::{
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::Path,
     ptr::{null, null_mut},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        OnceLock,
-    },
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -25,7 +21,6 @@ use windows_sys::Win32::{
     },
     UI::{Shell::*, WindowsAndMessaging::*},
 };
-use wireless_battery_monitor::{crash_restart::Restarts, diagnostics::Log, preferences::unix_now};
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
@@ -42,19 +37,6 @@ impl InstanceGuard {
         } else {
             MONITOR_MUTEX
         })
-    }
-
-    /// Waits for a crashed monitor to end, which can take a while when Windows writes a report.
-    /// None when another monitor has started in the meantime.
-    pub fn acquire_after_crash() -> io::Result<Option<Self>> {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let guard = Self::acquire(false)?;
-            if guard.is_some() || Instant::now() >= deadline {
-                return Ok(guard);
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
     }
 
     fn acquire_named(name: &str) -> io::Result<Option<Self>> {
@@ -335,42 +317,8 @@ pub fn set_startup(enabled: bool) -> io::Result<()> {
     }
 }
 
-/// True while a crash should start the monitor again, so not once it is closing.
-static RESTART: AtomicBool = AtomicBool::new(false);
-static EARLIER_RESTARTS: OnceLock<Option<Restarts>> = OnceLock::new();
-
-/// Starts the monitor again after a crash, unless it keeps crashing. The new process waits in
-/// `acquire_after_crash` until this one has ended.
-pub fn restart_after_crash() {
-    if !RESTART.swap(false, Ordering::SeqCst) {
-        return;
-    }
-    let earlier = EARLIER_RESTARTS.get().copied().flatten();
-    let outcome = match Restarts::next(earlier, unix_now()) {
-        Some(restart) => std::env::current_exe()
-            .and_then(|exe| {
-                std::process::Command::new(exe)
-                    .arg("--background")
-                    .arg(restart.argument())
-                    .spawn()
-            })
-            .map_or_else(
-                |error| format!("Could not restart after a crash: {error}"),
-                |_| format!("Restarting after a crash ({})", restart.count()),
-            ),
-        None => "Not restarting: the monitor keeps crashing".into(),
-    };
-    let _ = Log::Monitor.event("lifecycle", &outcome);
-}
-
-/// The monitor is closing, so a crash from here on must not bring it back.
-pub fn stop_crash_restarts() {
-    RESTART.store(false, Ordering::SeqCst);
-}
-
-/// Notes a crash that is not a Rust panic in the log, so a report shows why the monitor stopped,
-/// and starts the monitor again.
-pub fn watch_for_crashes(earlier: Option<Restarts>) {
+/// Notes a crash that is not a Rust panic in the log, so a report shows why the monitor stopped.
+pub fn log_crashes() {
     use windows_sys::Win32::System::Diagnostics::Debug::{
         SetUnhandledExceptionFilter, EXCEPTION_POINTERS,
     };
@@ -378,16 +326,13 @@ pub fn watch_for_crashes(earlier: Option<Restarts>) {
         if let Some(record) = info.as_ref().and_then(|info| info.ExceptionRecord.as_ref()) {
             let offset =
                 (record.ExceptionAddress as usize).wrapping_sub(GetModuleHandleW(null()) as usize);
-            let _ = Log::Monitor.event(
+            let _ = wireless_battery_monitor::diagnostics::Log::Monitor.event(
                 "crash",
                 &format!("code {:08X} at offset {offset:X}", record.ExceptionCode),
             );
         }
-        restart_after_crash();
         0 // EXCEPTION_CONTINUE_SEARCH: Windows handles the crash as usual.
     }
-    let _ = EARLIER_RESTARTS.set(earlier);
-    RESTART.store(true, Ordering::SeqCst);
     unsafe {
         SetUnhandledExceptionFilter(Some(note));
     }

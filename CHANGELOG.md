@@ -4,7 +4,6 @@
 
 ### New
 
-- GearDot starts again by itself after most crashes. It notes the crash in `monitor.log`, and stops trying after 3 restarts in 10 minutes. Choosing **Exit** still closes it.
 - The low battery alert for earbuds names the side that is low, such as "right earbud 15%", and each side has its own alert. There is also an alert when the charging case is low.
 - **Noise control** in the right-click menu of the GearDot icon and the taskbar indicator changes the mode of FreeBuds 6i, Pro 4 and Pro 5 without opening the window. It appears while one such pair is connected.
 - **My device isn't listed…** in Devices opens a report with the names and model IDs of your connected USB devices, so support for a missing device can be added. Bluetooth devices and serial numbers are left out.

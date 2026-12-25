@@ -24,7 +24,6 @@ use winit::{
 };
 use wireless_battery_monitor::{
     battery::{BatteryError, BatteryReading, DeviceKind},
-    crash_restart::Restarts,
     devices,
     diagnostics::Log,
     palette::{Palette, Rgb},
@@ -230,11 +229,8 @@ impl WidgetMenu {
 }
 
 impl TrayApp {
-    pub fn run(
-        show_on_start: bool,
-        restarts: Option<Restarts>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        crate::runtime::watch_for_crashes(restarts);
+    pub fn run(show_on_start: bool) -> Result<(), Box<dyn std::error::Error>> {
+        crate::runtime::log_crashes();
         let _ = Log::Monitor.event("lifecycle", concat!("Started v", env!("CARGO_PKG_VERSION")));
         let event_loop = EventLoop::<Event>::with_user_event().build()?;
         let proxy = event_loop.create_proxy();
@@ -320,7 +316,6 @@ impl TrayApp {
             show_on_start,
         };
         let event_result = event_loop.run_app(&mut app);
-        crate::runtime::stop_crash_restarts();
         if app.quitting {
             app.finish_details_exit();
         }
@@ -1304,7 +1299,6 @@ impl TrayApp {
 
     fn exit(&mut self, event_loop: &ActiveEventLoop) {
         self.quitting = true;
-        crate::runtime::stop_crash_restarts();
         self.stop_controller_vibration();
         self.pending_details_page = None;
         crate::runtime::close_details_window();
