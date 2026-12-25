@@ -1,29 +1,48 @@
-name: Diagnose issue 21
+name: Check that the window opens
 on:
   push:
     branches: [diag-issue21]
 permissions:
   contents: read
-  actions: read
 jobs:
-  repeat-scan:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, windows-2022]
-    runs-on: ${{ matrix.os }}
+  window:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - run: rustup default stable
-      - name: Without the fix
-        shell: bash
+      - run: cargo build --locked --bin wireless-battery-monitor
+      - name: Open the window with a software renderer
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GALLIUM_DRIVER: llvmpipe
         run: |
-          set +e +o pipefail
-          sed -i 's/^    keep_runtime_loaded();$//' src/devices.rs
-          for i in 1 2 3; do cargo test --locked --lib scans_can_be_repeated -- --nocapture 2>&1 | tail -12; echo "RESULT without fix: ${PIPESTATUS[0]}"; done
-      - name: With the fix
-        shell: bash
-        run: |
-          set +e +o pipefail
-          git checkout src/devices.rs
-          for i in 1 2 3; do cargo test --locked --lib scans_can_be_repeated -- --nocapture 2>&1 | tail -8; echo "RESULT with fix: ${PIPESTATUS[0]}"; done
+          $folder = New-Item "$env:RUNNER_TEMP/window" -ItemType Directory
+          Copy-Item target/debug/wireless-battery-monitor.exe "$folder/GearDot.exe"
+          New-Item "$folder/portable.flag" | Out-Null
+          gh release download -R pal1000/mesa-dist-win -p '*release-msvc.7z' -D "$env:RUNNER_TEMP/mesa"
+          7z x (Get-ChildItem "$env:RUNNER_TEMP/mesa/*.7z").FullName "-o$env:RUNNER_TEMP/mesa/out" 'x64/*.dll' -y | Select-Object -Last 3
+          Copy-Item "$env:RUNNER_TEMP/mesa/out/x64/*.dll" $folder
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Save-Screen($name) {
+            $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $shot = New-Object Drawing.Bitmap $area.Width, $area.Height
+            [Drawing.Graphics]::FromImage($shot).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+            $stream = New-Object IO.MemoryStream
+            $shot.Save($stream, [Drawing.Imaging.ImageFormat]::Jpeg)
+            "SHOT $name " + [Convert]::ToBase64String($stream.ToArray())
+          }
+          $first = Start-Process "$folder/GearDot.exe" -PassThru
+          Start-Sleep 25
+          Get-Process GearDot | ForEach-Object { "WINDOW $($_.Id) '$($_.MainWindowTitle)' responding=$($_.Responding)" }
+          Save-Screen devices
+          Get-Process GearDot | Where-Object MainWindowTitle | Stop-Process
+          Start-Sleep 2
+          Start-Process "$folder/GearDot.exe" -ArgumentList '--settings'
+          Start-Sleep 8
+          Get-Process GearDot | ForEach-Object { "WINDOW $($_.Id) '$($_.MainWindowTitle)' responding=$($_.Responding)" }
+          Save-Screen settings
+          "MONITOR exited: $($first.HasExited)"
+          Get-Content "$folder/data/monitor.log"
+          if (Test-Path "$folder/data/startup-error.txt") { Get-Content "$folder/data/startup-error.txt" }
+          Get-Process GearDot -ErrorAction SilentlyContinue | Stop-Process
