@@ -278,6 +278,15 @@ pub fn add_new_windows_inputs(
     current.len() != start
 }
 
+/// The side whose level stands for the pair: the weaker one, but not one that is charging in the
+/// case while the other is in use. People often wear one side only.
+fn main_bud(parts: EarbudBatteries) -> Option<PartBattery> {
+    [parts.left, parts.right]
+        .into_iter()
+        .flatten()
+        .min_by_key(|part| (part.charging, part.percent))
+}
+
 /// The earbuds whose charging or case flags differ from the last scan, one log line each.
 fn changed_flags(known: &mut BTreeMap<String, String>, readings: &[Reading]) -> Vec<String> {
     readings
@@ -801,10 +810,7 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
                         String::new(),
                     )
                 };
-                let battery = [parts.left, parts.right]
-                    .into_iter()
-                    .flatten()
-                    .min_by_key(|part| part.percent);
+                let battery = main_bud(parts);
                 Some(Reading {
                     key: format!("bt:{address:012x}"),
                     name: device.name,
@@ -1093,6 +1099,34 @@ mod tests {
             ..parts
         });
         assert_eq!(level(earbuds(90, case), "huawei-"), (100, case));
+    }
+
+    #[test]
+    fn the_pair_level_is_the_weaker_side_in_use() {
+        let level = |left: Option<(i32, bool)>, right: Option<(i32, bool)>| {
+            let part = |side: Option<(i32, bool)>| {
+                side.and_then(|(percent, charging)| PartBattery::from_report(percent, charging))
+            };
+            main_bud(EarbudBatteries {
+                left: part(left),
+                right: part(right),
+                case: part(Some((10, false))),
+            })
+            .map(|part| (part.percent, part.charging))
+        };
+        assert_eq!(
+            level(Some((96, false)), Some((92, false))),
+            Some((92, false))
+        );
+        // The right side is charging in the case and the left one is worn.
+        assert_eq!(
+            level(Some((80, false)), Some((30, true))),
+            Some((80, false))
+        );
+        assert_eq!(level(Some((80, true)), Some((30, true))), Some((30, true)));
+        // The side in the closed case is not reported.
+        assert_eq!(level(None, Some((86, false))), Some((86, false)));
+        assert_eq!(level(None, None), None);
     }
 
     #[test]
