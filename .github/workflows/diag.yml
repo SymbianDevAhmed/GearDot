@@ -4,22 +4,34 @@ on:
     branches: [diag-issue21]
 permissions:
   contents: read
+  actions: read
 jobs:
   window:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - run: rustup default stable
-      - run: cargo build --locked --bin wireless-battery-monitor
+      - name: Get the build that will be sent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51821352025 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
+          Expand-Archive "$env:RUNNER_TEMP/build/GearDot-Portable.zip" "$env:RUNNER_TEMP/window"
+          Get-ChildItem "$env:RUNNER_TEMP/window/*.exe" | ForEach-Object { "HASH $((Get-FileHash $_).Hash.ToLower()) $($_.Name)" }
+      - name: Scan it with Microsoft Defender
+        run: |
+          $defender = (Get-ChildItem "$env:ProgramData/Microsoft/Windows Defender/Platform/*/MpCmdRun.exe", "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1).FullName
+          "SCAN tool $defender"
+          & $defender -SignatureUpdate | ForEach-Object { "SCAN $_" }
+          & $defender -Scan -ScanType 3 -File "$env:RUNNER_TEMP\window" -DisableRemediation | ForEach-Object { "SCAN $_" }
+          "SCAN exit $LASTEXITCODE"
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Out-String | ForEach-Object { $_ -split "`n" } | Where-Object { $_.Trim() } | ForEach-Object { "SCAN $_" }
+          exit 0
       - name: Open the window with a software renderer
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}
           GALLIUM_DRIVER: llvmpipe
         run: |
-          $folder = New-Item "$env:RUNNER_TEMP/window" -ItemType Directory
-          Copy-Item target/debug/wireless-battery-monitor.exe "$folder/GearDot.exe"
-          New-Item "$folder/portable.flag" | Out-Null
+          $folder = "$env:RUNNER_TEMP/window"
           gh release download -R pal1000/mesa-dist-win -p '*release-msvc.7z' -D "$env:RUNNER_TEMP/mesa"
           7z x (Get-ChildItem "$env:RUNNER_TEMP/mesa/*.7z").FullName "-o$env:RUNNER_TEMP/mesa/out" 'x64/*.dll' -y | Select-Object -Last 3
           Copy-Item "$env:RUNNER_TEMP/mesa/out/x64/*.dll" $folder
