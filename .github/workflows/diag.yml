@@ -13,9 +13,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run watch 51826871713 -R $env:GITHUB_REPOSITORY --exit-status --interval 10 | Select-Object -Last 3
+          gh run watch 51834300244 -R $env:GITHUB_REPOSITORY --exit-status --interval 10 | Select-Object -Last 3
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh run download 51826871713 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
+          gh run download 51834300244 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
           Expand-Archive "$env:RUNNER_TEMP/build/GearDot-Portable.zip" "$env:RUNNER_TEMP/window"
           Get-ChildItem "$env:RUNNER_TEMP/window/*.exe" | ForEach-Object { "HASH $((Get-FileHash $_).Hash.ToLower()) $($_.Name)" }
       - name: Scan it with Microsoft Defender
