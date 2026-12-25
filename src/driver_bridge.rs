@@ -274,6 +274,15 @@ pub fn add_new_windows_inputs(
     current.len() != start
 }
 
+/// The side whose level stands for the pair: the weaker one, but not one that is charging in the
+/// case while the other is in use. People often wear one side only.
+fn main_bud(parts: EarbudBatteries) -> Option<PartBattery> {
+    [parts.left, parts.right]
+        .into_iter()
+        .flatten()
+        .min_by_key(|part| (part.charging, part.percent))
+}
+
 fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &str) {
     let entries: Vec<_> = readings
         .into_iter()
@@ -360,6 +369,14 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
                     || (matches!(provider, "huawei-" | "soundcore-") && new.earbuds.is_some()))
             {
                 devices[index].earbuds = new.earbuds;
+                // Windows has one rounded level for the pair: it said 100% while the weaker bud was
+                // at 92%. Alerts and the taskbar use this level, so take the weaker bud's.
+                let has_bud = new
+                    .earbuds
+                    .is_some_and(|parts| parts.left.is_some() || parts.right.is_some());
+                if let Some(battery) = new.battery.filter(|level| has_bud && !level.estimated) {
+                    devices[index].battery = Some(battery);
+                }
             }
             if !ambiguous_controller
                 && devices[index].connection() == Connection::Usb
@@ -764,10 +781,7 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
                         None,
                     )
                 };
-                let battery = [parts.left, parts.right]
-                    .into_iter()
-                    .flatten()
-                    .min_by_key(|part| part.percent);
+                let battery = main_bud(parts);
                 Some(Reading {
                     key: format!("bt:{address:012x}"),
                     name: device.name,
@@ -1008,6 +1022,80 @@ mod tests {
         );
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn earbud_level_follows_the_weaker_bud_instead_of_the_rounded_windows_level() {
+        let earbuds = |percent, parts| Reading {
+            key: "bt:0123456789ab".into(),
+            kind: "earbuds".into(),
+            via: "Bluetooth".into(),
+            percent,
+            earbuds: parts,
+            ..reading("HUAWEI FreeBuds 6i")
+        };
+        let parts = |estimated| {
+            let part = |percent| {
+                PartBattery::from_report(percent, false)
+                    .map(|part| PartBattery { estimated, ..part })
+            };
+            Some(EarbudBatteries {
+                left: part(96),
+                right: part(92),
+                case: part(90),
+            })
+        };
+        let level = |new: Reading, provider| {
+            let mut devices = Vec::new();
+            merge(&mut devices, vec![earbuds(100, None)], "batteryhub-");
+            merge(&mut devices, vec![new], provider);
+            assert_eq!(devices.len(), 1);
+            (devices[0].battery.unwrap().percent, devices[0].earbuds)
+        };
+        assert_eq!(
+            level(earbuds(92, parts(false)), "huawei-"),
+            (92, parts(false))
+        );
+        // Levels in coarse steps are no better than the one from Windows.
+        assert_eq!(
+            level(earbuds(80, parts(true)), "soundcore-"),
+            (100, parts(true))
+        );
+        // Neither is the case on its own.
+        let case = parts(false).map(|parts| EarbudBatteries {
+            left: None,
+            right: None,
+            ..parts
+        });
+        assert_eq!(level(earbuds(90, case), "huawei-"), (100, case));
+    }
+
+    #[test]
+    fn the_pair_level_is_the_weaker_side_in_use() {
+        let level = |left: Option<(i32, bool)>, right: Option<(i32, bool)>| {
+            let part = |side: Option<(i32, bool)>| {
+                side.and_then(|(percent, charging)| PartBattery::from_report(percent, charging))
+            };
+            main_bud(EarbudBatteries {
+                left: part(left),
+                right: part(right),
+                case: part(Some((10, false))),
+            })
+            .map(|part| (part.percent, part.charging))
+        };
+        assert_eq!(
+            level(Some((96, false)), Some((92, false))),
+            Some((92, false))
+        );
+        // The right side is charging in the case and the left one is worn.
+        assert_eq!(
+            level(Some((80, false)), Some((30, true))),
+            Some((80, false))
+        );
+        assert_eq!(level(Some((80, true)), Some((30, true))), Some((30, true)));
+        // The side in the closed case is not reported.
+        assert_eq!(level(None, Some((86, false))), Some((86, false)));
+        assert_eq!(level(None, None), None);
     }
 
     #[test]

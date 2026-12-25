@@ -1,5 +1,6 @@
 use crate::{
     bluetooth,
+    earbud_actions::{Action, NoiseControl, NOISE_MODES},
     icon::BatteryIcon,
     runtime::{DetailsPage, Notifier},
     taskbar::{
@@ -28,8 +29,8 @@ use wireless_battery_monitor::{
     palette::{Palette, Rgb},
     preferences::{
         live_data_dir, new_monitor_session, take_diagnostic_scan_request, tray_reading, unix_now,
-        Alert, AlertTracker, BluetoothReading, InputPeripheral, LiveReading, LiveSnapshot,
-        Settings, TaskbarMode, TemporaryMute,
+        Alert, AlertTracker, BluetoothReading, EarbudAlerts, InputPeripheral, LiveReading,
+        LiveSnapshot, Settings, TaskbarMode, TemporaryMute,
     },
     update::UpdateState,
 };
@@ -43,6 +44,8 @@ enum Event {
     Tray(TrayIconEvent),
     Widget(WidgetEvent),
     DisplayWidget(String, WidgetEvent),
+    /// Whether the earbuds confirmed a noise mode chosen in a menu.
+    NoiseMode(std::io::Result<()>),
     Reading(DeviceKind, u64, Result<BatteryReading, BatteryError>),
     Bluetooth(u64, std::io::Result<Vec<BluetoothReading>>),
     WindowsInputs(u64, bool, Vec<InputPeripheral>),
@@ -87,8 +90,11 @@ pub struct TrayApp {
     settings_item: MenuItem,
     widget_menu: WidgetMenu,
     mute_menu: MuteMenu,
+    noise_menu: NoiseMenu,
     alerts: [AlertTracker; 2],
     detected_alerts: BTreeMap<String, AlertTracker>,
+    /// Kept while the earbuds are away, so taking them out again does not repeat an alert.
+    earbud_alerts: BTreeMap<String, EarbudAlerts>,
     detected_with_battery: BTreeSet<String>,
     vibration_until: [Option<Instant>; 4],
     snapshot: LiveSnapshot,
@@ -136,6 +142,35 @@ impl MuteMenu {
         submenu.append(&PredefinedMenuItem::separator())?;
         submenu.append(&self.resume)?;
         Ok(submenu)
+    }
+}
+
+/// Noise modes of the connected earbuds, without opening GearDot. The menu marks none of them,
+/// because the mode can change on the phone or the earbuds at any time.
+struct NoiseMenu {
+    modes: [MenuItem; 3],
+    shown: bool,
+}
+
+impl NoiseMenu {
+    fn new() -> Self {
+        Self {
+            modes: NOISE_MODES.map(|(_, label)| MenuItem::new(label, true, None)),
+            shown: false,
+        }
+    }
+
+    fn submenu(&self) -> Result<Submenu, tray_icon::menu::Error> {
+        let submenu = Submenu::new("Noise control", true);
+        for item in &self.modes {
+            submenu.append(item)?;
+        }
+        Ok(submenu)
+    }
+
+    fn selection(&self, id: &MenuId) -> Option<Action> {
+        let index = self.modes.iter().position(|item| item.id() == id)?;
+        Some(NOISE_MODES[index].0)
     }
 }
 
@@ -255,8 +290,10 @@ impl TrayApp {
             mute_menu: MuteMenu::new(
                 TemporaryMute::load().active(unix_now(), &snapshot.monitor_session),
             ),
+            noise_menu: NoiseMenu::new(),
             alerts: std::array::from_fn(|_| AlertTracker::default()),
             detected_alerts: BTreeMap::new(),
+            earbud_alerts: BTreeMap::new(),
             detected_with_battery: BTreeSet::new(),
             vibration_until: [None; 4],
             alerts_muted: settings.battery_alerts_muted
@@ -305,6 +342,9 @@ impl TrayApp {
         menu.append(&self.details)?;
         menu.append(&self.settings_item)?;
         menu.append(&self.refresh)?;
+        if self.noise_menu.shown {
+            menu.append(&self.noise_menu.submenu()?)?;
+        }
         menu.append(&self.widget_menu.submenu()?)?;
         menu.append(&self.mute_menu.submenu()?)?;
         menu.append(&self.quit)?;
@@ -357,6 +397,8 @@ impl TrayApp {
             self.open_details(DetailsPage::Settings);
         } else if let Some(preference) = self.widget_menu.selection(event.id()) {
             self.change_widget_preference(preference);
+        } else if let Some(mode) = self.noise_menu.selection(event.id()) {
+            self.set_noise_mode(mode);
         } else if event.id() == self.mute_menu.hour.id() {
             self.mute_from_menu(MuteChoice::Hour);
         } else if event.id() == self.mute_menu.session.id() {
@@ -364,6 +406,46 @@ impl TrayApp {
         } else if event.id() == self.mute_menu.resume.id() {
             self.mute_from_menu(MuteChoice::Resume);
         }
+    }
+
+    /// The one connected pair whose noise mode the menus can change.
+    fn noise_earbuds(&self) -> Option<String> {
+        self.snapshot
+            .only_bluetooth_device(&self.settings, unix_now(), |name| {
+                NoiseControl::for_model(name) == NoiseControl::Available
+            })
+    }
+
+    /// Offers the noise modes in the menus while earbuds that have them are connected.
+    fn sync_noise_menu(&mut self) {
+        let available = self.noise_earbuds().is_some();
+        crate::taskbar::NOISE_CONTROL.store(available, std::sync::atomic::Ordering::Relaxed);
+        // Replacing a menu that is open, or was just used, would lose the choice made in it.
+        if available == self.noise_menu.shown
+            || self.menu_due.is_some()
+            || crate::runtime::in_menu_mode()
+        {
+            return;
+        }
+        self.noise_menu.shown = available;
+        let fallback = self.fallback_icons.values().map(|(icon, ..)| icon);
+        for icon in self.tray.iter().chain(fallback) {
+            if let Ok(menu) = self.tray_menu() {
+                icon.set_menu(Some(Box::new(menu)));
+            }
+        }
+    }
+
+    fn set_noise_mode(&mut self, mode: Action) {
+        let earbuds = self.noise_earbuds();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = earbuds
+                .ok_or_else(|| std::io::Error::other("The earbuds are no longer connected"))
+                .and_then(|id| crate::earbud_actions::request(&id, mode))
+                .map(|_| ());
+            let _ = proxy.send_event(Event::NoiseMode(result));
+        });
     }
 
     /// The tray icon and the taskbar and slider widgets offer the same mute choices.
@@ -609,11 +691,13 @@ impl TrayApp {
             }
             let interval_changed = updated.refresh_seconds != self.settings.refresh_seconds
                 || updated.profiles != self.settings.profiles;
-            self.detected_alerts.retain(|id, _| {
+            let unchanged = |id: &str| {
                 use wireless_battery_monitor::preferences::DetectedAlerts;
                 DetectedAlerts::from(self.settings.battery_profile_for(id))
                     == DetectedAlerts::from(updated.battery_profile_for(id))
-            });
+            };
+            self.detected_alerts.retain(|id, _| unchanged(id));
+            self.earbud_alerts.retain(|id, _| unchanged(id));
             for kind in DeviceKind::ALL {
                 if self.settings.profile(kind) != updated.profile(kind) {
                     self.alerts[kind.index()] = AlertTracker::default();
@@ -634,6 +718,7 @@ impl TrayApp {
             }
             self.update_ui();
         }
+        self.sync_noise_menu();
         self.poll_update_check(now);
         if let Some(notifier) = self.notifier.as_mut() {
             notifier.tick();
@@ -825,6 +910,14 @@ impl TrayApp {
             if reading.stale {
                 continue;
             }
+            if let Some(parts) = reading.earbuds {
+                let alerts = self.earbud_alerts.entry(reading.id.clone()).or_default();
+                let low = alerts.observe(parts, profile);
+                if !low.is_empty() {
+                    let text = format!("{}: {}", reading.name, low.join(", "));
+                    notifications.push(("Low battery", text));
+                }
+            }
             let alert = if reading.unavailable {
                 let status = match reading.coarse {
                     Some("Empty") => wireless_battery_monitor::preferences::InputStatus::Empty,
@@ -842,7 +935,11 @@ impl TrayApp {
                     profile,
                 )
             };
-            if let Some(alert) = alert {
+            // The alert for the side or the case itself says more than one for the pair.
+            let named = reading
+                .earbuds
+                .is_some_and(|parts| parts.explain(reading.level));
+            if let Some(alert) = alert.filter(|alert| *alert != Alert::Low || !named) {
                 let title = if alert == Alert::Low {
                     "Low battery"
                 } else {
@@ -1318,6 +1415,20 @@ impl ApplicationHandler<Event> for TrayApp {
             }
             Event::DisplayWidget(_, _) => {}
             Event::Widget(WidgetEvent::Mute(choice)) => self.mute_from_menu(choice),
+            Event::Widget(WidgetEvent::Noise(mode)) => self.set_noise_mode(mode),
+            Event::NoiseMode(result) => {
+                if let Err(error) = result {
+                    let _ = Log::Monitor.event("noise control", &error.to_string());
+                    if let Some(notifier) = self.notifier.as_mut() {
+                        notifier.show(
+                            "Noise control",
+                            "The earbuds did not confirm the noise mode. Try again.",
+                            true,
+                            self.settings.notification_sound,
+                        );
+                    }
+                }
+            }
             Event::Widget(WidgetEvent::Exit) => self.exit(event_loop),
             Event::Widget(WidgetEvent::Suspend) => self.suspend_devices(),
             Event::Widget(WidgetEvent::Resume) => {
@@ -1357,14 +1468,17 @@ impl ApplicationHandler<Event> for TrayApp {
                                 .find(|r| r.id == device.id)
                                 .and_then(|r| r.container.clone());
                         }
-                        let previous = self
+                        let previous_device = self
                             .snapshot
                             .input_peripherals
                             .iter()
-                            .find(|previous| device.retains_battery_from(previous))
-                            .and_then(|previous| previous.battery);
+                            .find(|previous| device.retains_battery_from(previous));
+                        let previous = previous_device.and_then(|previous| previous.battery);
                         if let Some(reading) = device.battery.as_mut() {
                             reading.checked_at = now;
+                            if let Some(previous) = previous_device {
+                                device.keep_earbud_levels(previous, now);
+                            }
                         } else if inputs.hid_error.is_none() {
                             device.battery = previous
                                 .filter(|reading| now.saturating_sub(reading.checked_at) <= 60)
@@ -1586,4 +1700,45 @@ impl ApplicationHandler<Event> for TrayApp {
         event_loop.set_control_flow(ControlFlow::WaitUntil(next));
     }
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_menu_gains_and_loses_the_noise_modes_while_its_icon_is_shown() {
+        use tray_icon::menu::ContextMenu;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetMenuItemCount;
+
+        let refresh = MenuItem::new("Refresh now", true, None);
+        let noise = NoiseMenu::new();
+        let build = |shown| {
+            let menu = Menu::new();
+            menu.append(&refresh).unwrap();
+            if shown {
+                menu.append(&noise.submenu().unwrap()).unwrap();
+            }
+            menu
+        };
+        let entries = |menu: &Menu| unsafe { GetMenuItemCount(menu.hpopupmenu() as _) };
+        let icon = TrayIconBuilder::new()
+            .with_menu(Box::new(build(false)))
+            .with_icon(BatteryIcon::render(None).unwrap())
+            .build()
+            .unwrap();
+        for round in 0..20 {
+            let shown = round % 2 == 0;
+            let menu = build(shown);
+            assert_eq!(entries(&menu), if shown { 2 } else { 1 });
+            icon.set_menu(Some(Box::new(menu.clone())));
+            // The entries are shared with the menus that were replaced.
+            refresh.set_enabled(!shown);
+            assert_eq!(entries(&menu), if shown { 2 } else { 1 });
+        }
+        for (item, (mode, _)) in noise.modes.iter().zip(NOISE_MODES) {
+            assert_eq!(noise.selection(item.id()), Some(mode));
+        }
+        assert_eq!(noise.selection(refresh.id()), None);
+    }
 }

@@ -627,40 +627,48 @@ pub(super) fn noise_mode_button(
     );
 
     let center = Pos2::new(rect.center().x, rect.top() + 19.0);
-    painter.circle_filled(
-        center,
-        11.0,
-        if selected {
-            accent
-        } else {
-            colour(palette.surface)
-        },
-    );
+    let disc = if selected {
+        accent
+    } else {
+        colour(palette.surface)
+    };
+    painter.circle_filled(center, 12.0, disc);
     let glyph = if selected {
         colour(palette.background)
     } else {
         text
     };
-    let stroke = Stroke::new(1.4_f32, glyph);
+    // One earbud inside a ring, as in the Huawei app: solid blocks sound, dotted lets it in.
+    let ring = 7.6;
+    painter.circle_filled(center + Vec2::new(0.9, -1.5), 2.5, glyph);
+    painter.line_segment(
+        [
+            center + Vec2::new(-0.8, -1.5),
+            center + Vec2::new(-0.8, 4.2),
+        ],
+        Stroke::new(1.8_f32, glyph),
+    );
     match mode {
-        EarbudAction::Off => {
-            painter.circle_stroke(center, 5.4, stroke);
-            let diagonal = Vec2::splat(3.8);
-            painter.line_segment([center - diagonal, center + diagonal], stroke);
-        }
         EarbudAction::Transparency => {
-            painter.circle_filled(center, 1.7, glyph);
-            for spoke in 0..8 {
-                let angle = spoke as f32 * std::f32::consts::TAU / 8.0;
-                let direction = Vec2::new(angle.cos(), angle.sin());
-                painter.line_segment([center + direction * 4.4, center + direction * 6.2], stroke);
+            for dot in 0..14 {
+                let angle = dot as f32 * std::f32::consts::TAU / 14.0;
+                painter.circle_filled(
+                    center + Vec2::new(angle.cos(), angle.sin()) * ring,
+                    0.8,
+                    glyph,
+                );
             }
         }
-        EarbudAction::NoiseCancelling => {
-            painter.circle_stroke(center, 6.0, stroke);
-            painter.circle_stroke(center, 3.0, stroke);
+        _ => {
+            painter.circle_stroke(center, ring, Stroke::new(1.4_f32, glyph));
         }
-        _ => {}
+    }
+    if mode == EarbudAction::Off {
+        let diagonal = Vec2::splat(6.6);
+        let gap = Vec2::new(0.9, -0.9);
+        let line = [center - diagonal, center + diagonal];
+        painter.line_segment(line.map(|end| end + gap), Stroke::new(1.6_f32, disc));
+        painter.line_segment(line, Stroke::new(1.5_f32, glyph));
     }
 
     let style = if selected {

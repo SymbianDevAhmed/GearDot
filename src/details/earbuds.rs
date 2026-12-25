@@ -1,15 +1,77 @@
 //! Earbuds page and earbud noise-control actions.
 use super::*;
+use crate::earbud_actions::NOISE_MODES;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+/// How often the open page asks for the mode, which the phone or a touch on the earbuds can change.
+const MODE_CHECK: Duration = Duration::from_secs(10);
+/// Unanswered checks after which the last mode is no longer shown as the current one.
+const MODE_MISSES: u8 = 3;
+
+/// The last noise mode one pair of earbuds confirmed.
+#[derive(Default)]
+pub(super) struct NoiseMode {
+    current: Option<EarbudAction>,
+    checked: Option<Instant>,
+    missed: u8,
+}
+
+impl NoiseMode {
+    fn due(&self, now: Instant) -> bool {
+        self.checked
+            .is_none_or(|checked| now.saturating_duration_since(checked) >= MODE_CHECK)
+    }
+
+    fn answered(&mut self, mode: Option<EarbudAction>) {
+        if mode.is_some() {
+            self.current = mode;
+            self.missed = 0;
+        } else {
+            self.missed = self.missed.saturating_add(1);
+            if self.missed >= MODE_MISSES {
+                self.current = None;
+            }
+        }
+    }
+}
+
+fn ask_earbuds(id: &str, action: EarbudAction) -> Receiver<std::io::Result<Option<EarbudAction>>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let device = id.to_owned();
+    std::thread::spawn(move || {
+        let _ = sender.send(crate::earbud_actions::request(&device, action));
+    });
+    receiver
+}
 
 impl DetailsCard {
     pub(super) fn start_earbud_action(&mut self, id: &str, action: EarbudAction) {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let device = id.to_owned();
-        std::thread::spawn(move || {
-            let _ = sender.send(crate::earbud_actions::request(&device, action));
-        });
-        self.earbud_request = Some((id.to_owned(), action, receiver));
+        // A background read that started before this action would report the old mode.
+        self.earbud_check = None;
+        self.earbud_request = Some((id.to_owned(), action, ask_earbuds(id, action)));
         self.messages[Page::Earbuds as usize] = None;
+    }
+
+    /// Follows mode changes made on the phone or the earbuds while the window is in use.
+    fn check_noise_mode(&mut self, id: &str, focused: bool) {
+        if let Some((device, receiver)) = &self.earbud_check {
+            let mode = match receiver.try_recv() {
+                Ok(result) => result.ok().flatten(),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => None,
+            };
+            self.earbud_modes
+                .entry(device.clone())
+                .or_default()
+                .answered(mode);
+            self.earbud_check = None;
+        }
+        let now = Instant::now();
+        let mode = self.earbud_modes.entry(id.to_owned()).or_default();
+        if focused && self.earbud_request.is_none() && mode.due(now) {
+            mode.checked = Some(now);
+            self.earbud_check = Some((id.to_owned(), ask_earbuds(id, EarbudAction::ReadNoise)));
+        }
     }
 
     pub(super) fn update_earbud_action(&mut self) {
@@ -18,14 +80,14 @@ impl DetailsCard {
         };
         let result = match receiver.try_recv() {
             Ok(result) => result,
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Err(std::io::Error::other("Reader stopped"))
-            }
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(std::io::Error::other("Reader stopped")),
         };
         let feedback = match result {
             Ok(Some(mode)) => {
-                self.earbud_modes.insert(id.clone(), mode);
+                let known = self.earbud_modes.entry(id.clone()).or_default();
+                known.answered(Some(mode));
+                known.checked = Some(Instant::now());
                 None
             }
             Ok(None) => {
@@ -180,20 +242,18 @@ impl DetailsCard {
                                 egui::CollapsingHeader::new("Noise control")
                                     .default_open(true)
                                     .show(ui, |ui| {
-                                        let mode = self.earbud_modes.get(&id).copied();
+                                        let focused = ui
+                                            .input(|input| input.viewport().focused != Some(false));
+                                        self.check_noise_mode(&id, focused);
+                                        let mode = self
+                                            .earbud_modes
+                                            .get(&id)
+                                            .and_then(|mode| mode.current);
                                         let available = self.earbud_request.is_none();
                                         ui.add_enabled_ui(available, |ui| {
                                             ui.columns(3, |columns| {
-                                                let modes = [
-                                                    (EarbudAction::Off, "Off"),
-                                                    (EarbudAction::Transparency, "Transparency"),
-                                                    (
-                                                        EarbudAction::NoiseCancelling,
-                                                        "Noise cancelling",
-                                                    ),
-                                                ];
                                                 for (column, (value, label)) in
-                                                    columns.iter_mut().zip(modes)
+                                                    columns.iter_mut().zip(NOISE_MODES)
                                                 {
                                                     if noise_mode_button(
                                                         column,
@@ -208,13 +268,14 @@ impl DetailsCard {
                                                     }
                                                 }
                                             });
-                                            if ui.button("Check current mode").clicked() {
-                                                self.start_earbud_action(
-                                                    &id,
-                                                    EarbudAction::ReadNoise,
-                                                );
-                                            }
                                         });
+                                        if mode.is_none() && available {
+                                            ui.label(
+                                                egui::RichText::new("Reading the current mode…")
+                                                    .small()
+                                                    .color(colour(palette.muted)),
+                                            );
+                                        }
                                     });
                             }
                             // Earbuds without noise control show nothing about it, instead of
@@ -242,5 +303,36 @@ impl DetailsCard {
             ui.add_space(7.0);
         }
         self.show_message(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noise_mode_is_checked_every_ten_seconds() {
+        let start = Instant::now();
+        let mut mode = NoiseMode::default();
+        assert!(mode.due(start));
+        mode.checked = Some(start);
+        assert!(!mode.due(start + Duration::from_secs(9)));
+        assert!(mode.due(start + MODE_CHECK));
+    }
+
+    #[test]
+    fn noise_mode_follows_the_phone_and_clears_after_three_missed_checks() {
+        let mut mode = NoiseMode::default();
+        mode.answered(Some(EarbudAction::Transparency));
+        mode.answered(Some(EarbudAction::Off));
+        assert_eq!(mode.current, Some(EarbudAction::Off));
+        mode.answered(None);
+        mode.answered(None);
+        assert_eq!(mode.current, Some(EarbudAction::Off));
+        mode.answered(None);
+        assert_eq!(mode.current, None);
+        mode.answered(Some(EarbudAction::NoiseCancelling));
+        mode.answered(None);
+        assert_eq!(mode.current, Some(EarbudAction::NoiseCancelling));
     }
 }

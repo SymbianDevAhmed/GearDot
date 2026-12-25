@@ -98,6 +98,7 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         pending_scan: None,
         earbud_request: None,
         earbud_modes: Default::default(),
+        earbud_check: None,
         hid_discovery: HidDiscovery::load(),
         next_widget_sync: Instant::now(),
         notifier: None,
@@ -175,7 +176,12 @@ struct DetailsCard {
     export_feedback: Feedback,
     pending_scan: Option<(String, Instant)>,
     earbud_request: EarbudRequest,
-    earbud_modes: std::collections::BTreeMap<String, EarbudAction>,
+    earbud_modes: std::collections::BTreeMap<String, earbuds::NoiseMode>,
+    /// The running background read of one pair's noise mode, and its worker's reply.
+    earbud_check: Option<(
+        String,
+        std::sync::mpsc::Receiver<std::io::Result<Option<EarbudAction>>>,
+    )>,
     hid_discovery: HidDiscovery,
     next_widget_sync: Instant,
     notifier: Option<runtime::Notifier>,

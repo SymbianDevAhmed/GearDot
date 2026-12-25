@@ -107,7 +107,7 @@ fn reported_noise_mode(stream: &[u8]) -> Option<u8> {
 #[cfg(windows)]
 pub mod windows {
     use super::{battery_report, reported_noise_mode, Report};
-    use crate::bt_serial::{Socket, SERIAL_PORT};
+    use crate::bt_serial::{Socket, Turn, SERIAL_PORT};
     use wireless_battery_monitor::preferences::normalized_device_name;
 
     // Read the overall level, component levels and charging state.
@@ -163,6 +163,7 @@ pub mod windows {
                 (expected == Action::ReadNoise || expected == mode).then_some(mode)
             })
         };
+        let _turn = Turn::wait(address);
         for channel in [Some(1), None] {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;
@@ -199,6 +200,7 @@ pub mod windows {
             [None, Some(1)]
         };
         let mut overall = None;
+        let _turn = Turn::wait(address);
         for channel in routes {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;
@@ -253,6 +255,16 @@ mod tests {
             assert_eq!(report.parts.right.unwrap().percent, 100);
             assert_eq!(report.parts.case.unwrap().percent, case);
         }
+    }
+
+    #[test]
+    fn reads_a_captured_report_of_earbuds_charging_in_their_case() {
+        // Capture from HuaweiPods HuaweiRfcommResponseParserTest. The earbuds' own total (96) is the
+        // weaker bud, which is also the level GearDot shows for the pair.
+        let frame = captured("5A00180001080101600203606413030301010004020A140502010126EC");
+        let report = battery_report(&frame, false).unwrap();
+        assert_eq!(report.overall, Some(96));
+        assert_eq!(report.parts.summary(), "L 96% ⚡ · R 100% ⚡ · Case 19%");
     }
 
     #[test]
