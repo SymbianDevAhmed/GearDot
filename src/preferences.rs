@@ -1337,6 +1337,23 @@ impl InputPeripheral {
             && !self.id.starts_with("xinput-")
     }
 
+    /// Keeps the left and right levels for up to a minute when one scan gets no answer from the
+    /// earbuds, so the card does not jump between their level and the rounded one from Windows.
+    pub fn keep_earbud_levels(&mut self, previous: &Self, now: u64) {
+        let Some(level) = previous.battery.filter(|level| {
+            !level.stale && !level.estimated && now.saturating_sub(level.checked_at) <= 60
+        }) else {
+            return;
+        };
+        let has_bud = previous
+            .earbuds
+            .is_some_and(|parts| parts.left.is_some() || parts.right.is_some());
+        if has_bud && self.earbuds.is_none() && self.battery.is_some() {
+            self.earbuds = previous.earbuds;
+            self.battery = Some(level);
+        }
+    }
+
     pub fn connection(&self) -> Connection {
         self.connection_override
             .unwrap_or_else(|| self.status.connection())
@@ -2401,6 +2418,42 @@ mod connection_identity_tests {
             percent: Some(40),
             kind: Some(InputKind::Mouse),
         }
+    }
+
+    #[test]
+    fn earbud_levels_survive_a_missed_scan_for_a_minute() {
+        let battery = |percent, checked_at| {
+            Some(InputBattery {
+                percent,
+                charge: InputCharge::Discharging,
+                estimated: false,
+                checked_at,
+                stale: false,
+            })
+        };
+        let mut windows_only = usb("bt-buds", "unit-buds", InputStatus::Bluetooth);
+        windows_only.battery = battery(100, 160);
+        let mut previous = windows_only.clone();
+        previous.battery = battery(92, 100);
+        previous.earbuds = Some(EarbudBatteries {
+            right: PartBattery::from_report(92, false),
+            ..Default::default()
+        });
+
+        let mut missed = windows_only.clone();
+        missed.keep_earbud_levels(&previous, 160);
+        assert_eq!(missed, previous);
+
+        let mut expired = windows_only.clone();
+        expired.keep_earbud_levels(&previous, 161);
+        assert_eq!(expired, windows_only);
+
+        // A new answer always wins.
+        let mut answered = previous.clone();
+        answered.battery = battery(91, 160);
+        let expected = answered.clone();
+        answered.keep_earbud_levels(&previous, 160);
+        assert_eq!(answered, expected);
     }
 
     #[test]

@@ -1357,14 +1357,17 @@ impl ApplicationHandler<Event> for TrayApp {
                                 .find(|r| r.id == device.id)
                                 .and_then(|r| r.container.clone());
                         }
-                        let previous = self
+                        let previous_device = self
                             .snapshot
                             .input_peripherals
                             .iter()
-                            .find(|previous| device.retains_battery_from(previous))
-                            .and_then(|previous| previous.battery);
+                            .find(|previous| device.retains_battery_from(previous));
+                        let previous = previous_device.and_then(|previous| previous.battery);
                         if let Some(reading) = device.battery.as_mut() {
                             reading.checked_at = now;
+                            if let Some(previous) = previous_device {
+                                device.keep_earbud_levels(previous, now);
+                            }
                         } else if inputs.hid_error.is_none() {
                             device.battery = previous
                                 .filter(|reading| now.saturating_sub(reading.checked_at) <= 60)

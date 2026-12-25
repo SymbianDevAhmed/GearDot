@@ -16,6 +16,7 @@
 
 - GearDot no longer closes by itself about 20 seconds after it starts on some PCs, which made every device disappear. Reported with AirPods Pro on a laptop.
 - AirPods and Beats keep their battery level between announcements. Each scan started from nothing, so the level, and the taskbar widget with it, vanished whenever the earbuds stayed quiet for a few seconds. The last level now stays for up to 5 minutes while Windows reports them connected.
+- Earbuds that report each side show the weaker side as their main level. The main level came from Windows, which rounds it, so a card could say 100% with the right side at 92%, and a low battery alert could come late. Seen on FreeBuds 6i and FreeArc.
 - A Bluetooth name that Windows cut in the middle of a letter no longer ends in "�".
 - GameSir Cyclone 2 (`3537:100B`) shows its own name instead of "Xbox 360 Controller for Windows".
 - A device plugged into a USB hub no longer takes the hub's name, such as "USB2.1 Hub".

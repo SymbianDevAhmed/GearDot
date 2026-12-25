@@ -1,5 +1,6 @@
 //! Normalize readings from vendor backends before matching the Windows device list.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use wireless_battery_monitor::battery::Connection;
 use wireless_battery_monitor::preferences::{
@@ -27,6 +28,9 @@ struct Reading {
     vid: u16,
     pid: u16,
     earbuds: Option<EarbudBatteries>,
+    /// Charging and case flags as the earbuds sent them, for the log.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    flags: String,
 }
 
 fn missing_percent() -> i32 {
@@ -274,6 +278,21 @@ pub fn add_new_windows_inputs(
     current.len() != start
 }
 
+/// The earbuds whose charging or case flags differ from the last scan, one log line each.
+fn changed_flags(known: &mut BTreeMap<String, String>, readings: &[Reading]) -> Vec<String> {
+    readings
+        .iter()
+        .filter(|reading| !reading.flags.is_empty())
+        .filter(|reading| {
+            known
+                .insert(reading.key.clone(), reading.flags.clone())
+                .as_ref()
+                != Some(&reading.flags)
+        })
+        .map(|reading| format!("{}: {}", reading.name, reading.flags))
+        .collect()
+}
+
 fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &str) {
     let entries: Vec<_> = readings
         .into_iter()
@@ -360,6 +379,14 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
                     || (matches!(provider, "huawei-" | "soundcore-") && new.earbuds.is_some()))
             {
                 devices[index].earbuds = new.earbuds;
+                // Windows has one rounded level for the pair: it said 100% while the weaker bud was
+                // at 92%. Alerts and the taskbar use this level, so take the weaker bud's.
+                let has_bud = new
+                    .earbuds
+                    .is_some_and(|parts| parts.left.is_some() || parts.right.is_some());
+                if let Some(battery) = new.battery.filter(|level| has_bud && !level.estimated) {
+                    devices[index].battery = Some(battery);
+                }
             }
             if !ambiguous_controller
                 && devices[index].connection() == Connection::Usb
@@ -554,7 +581,16 @@ pub fn poll(
             ("Soundcore earbuds", "soundcore-", soundcore),
         ] {
             match task.join() {
-                Ok(Ok(readings)) => merge(devices, readings, prefix),
+                Ok(Ok(readings)) => {
+                    static FLAGS: std::sync::Mutex<BTreeMap<String, String>> =
+                        std::sync::Mutex::new(BTreeMap::new());
+                    let mut known = FLAGS.lock().unwrap_or_else(|error| error.into_inner());
+                    for change in changed_flags(&mut known, &readings) {
+                        let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+                            .event("earbuds", &change);
+                    }
+                    merge(devices, readings, prefix);
+                }
                 Ok(Err(error)) => {
                     let _ = wireless_battery_monitor::diagnostics::Log::Monitor
                         .event("device driver", &format!("{family}: {error}"));
@@ -755,13 +791,14 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
         let readings: Vec<_> = crate::bluetooth::classic_battery_candidates(supported)?
             .into_iter()
             .filter_map(|(address, device)| {
-                let (parts, overall) = if huawei {
+                let (parts, overall, flags) = if huawei {
                     let report = crate::huawei_earbuds::windows::probe(address, &device.name)?;
-                    (report.parts, report.overall)
+                    (report.parts, report.overall, report.flags())
                 } else {
                     (
                         crate::soundcore_earbuds::windows::probe(address, &device.name)?,
                         None,
+                        String::new(),
                     )
                 };
                 let battery = [parts.left, parts.right]
@@ -782,6 +819,7 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
                     charging: battery.is_some_and(|part| part.charging),
                     connected: true,
                     earbuds: (parts != EarbudBatteries::default()).then_some(parts),
+                    flags,
                     ..Reading::default()
                 })
             })
@@ -842,6 +880,7 @@ fn from_batteryhub(devices: Vec<batteryhub::device::DeviceStatus>) -> Vec<Readin
                 vid,
                 pid,
                 earbuds,
+                flags: String::new(),
             }
         })
         .collect()
@@ -1008,6 +1047,70 @@ mod tests {
         );
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn earbud_level_follows_the_weaker_bud_instead_of_the_rounded_windows_level() {
+        let earbuds = |percent, parts| Reading {
+            key: "bt:0123456789ab".into(),
+            kind: "earbuds".into(),
+            via: "Bluetooth".into(),
+            percent,
+            earbuds: parts,
+            ..reading("HUAWEI FreeBuds 6i")
+        };
+        let parts = |estimated| {
+            let part = |percent| {
+                PartBattery::from_report(percent, false)
+                    .map(|part| PartBattery { estimated, ..part })
+            };
+            Some(EarbudBatteries {
+                left: part(96),
+                right: part(92),
+                case: part(90),
+            })
+        };
+        let level = |new: Reading, provider| {
+            let mut devices = Vec::new();
+            merge(&mut devices, vec![earbuds(100, None)], "batteryhub-");
+            merge(&mut devices, vec![new], provider);
+            assert_eq!(devices.len(), 1);
+            (devices[0].battery.unwrap().percent, devices[0].earbuds)
+        };
+        assert_eq!(
+            level(earbuds(92, parts(false)), "huawei-"),
+            (92, parts(false))
+        );
+        // Levels in coarse steps are no better than the one from Windows.
+        assert_eq!(
+            level(earbuds(80, parts(true)), "soundcore-"),
+            (100, parts(true))
+        );
+        // Neither is the case on its own.
+        let case = parts(false).map(|parts| EarbudBatteries {
+            left: None,
+            right: None,
+            ..parts
+        });
+        assert_eq!(level(earbuds(90, case), "huawei-"), (100, case));
+    }
+
+    #[test]
+    fn earbud_flags_are_logged_once_per_change() {
+        let buds = |flags: &str| {
+            [Reading {
+                flags: flags.into(),
+                ..reading("HUAWEI FreeBuds 6i")
+            }]
+        };
+        let mut known = BTreeMap::new();
+        assert!(changed_flags(&mut known, &buds("")).is_empty());
+        assert_eq!(
+            changed_flags(&mut known, &buds("charging 0 0 0")),
+            ["HUAWEI FreeBuds 6i: charging 0 0 0"]
+        );
+        assert!(changed_flags(&mut known, &buds("charging 0 0 0")).is_empty());
+        assert_eq!(changed_flags(&mut known, &buds("charging 1 1 0")).len(), 1);
     }
 
     #[test]
