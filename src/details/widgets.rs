@@ -577,6 +577,7 @@ pub(super) fn device_glyph(
     }
 }
 
+/// One noise mode. Only the symbol of the selected mode lights up, so the three tiles stay alike.
 pub(super) fn noise_mode_button(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -584,10 +585,8 @@ pub(super) fn noise_mode_button(
     label: &str,
     selected: bool,
 ) -> egui::Response {
-    let response = ui.add_sized(
-        Vec2::new(ui.available_width(), 64.0),
-        egui::Button::new("").frame(false).selected(selected),
-    );
+    let size = Vec2::new(ui.available_width(), 66.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -597,47 +596,40 @@ pub(super) fn noise_mode_button(
         )
     });
 
-    let rect = response.rect;
     let painter = ui.painter();
     let accent = colour(palette.accent);
-    let emphasis = selected || response.hovered() || response.has_focus();
-    let surface = colour(if emphasis {
-        palette.selection
-    } else {
-        palette.background
-    });
-    let text = colour(if emphasis {
+    let text = colour(if response.hovered() || response.has_focus() {
         palette.text
     } else {
         palette.muted
     });
-    painter.rect_filled(rect, 9, surface);
-    painter.rect_stroke(
+    let outline = colour(if response.has_focus() {
+        palette.accent
+    } else if response.hovered() {
+        palette.muted
+    } else {
+        palette.border
+    });
+    painter.rect(
         rect,
         9,
-        Stroke::new(
-            if selected { 1.5_f32 } else { 1.0_f32 },
-            if selected || response.has_focus() {
-                accent
-            } else {
-                colour(palette.border)
-            },
-        ),
+        colour(palette.background),
+        Stroke::new(1.0_f32, outline),
         egui::StrokeKind::Inside,
     );
 
-    let center = Pos2::new(rect.center().x, rect.top() + 19.0);
-    let disc = if selected {
-        accent
+    let center = Pos2::new(rect.center().x, rect.top() + 22.0);
+    let (disc, glyph) = if selected {
+        // A soft glow: each larger circle adds a little less light towards the edge.
+        for step in 1..=8 {
+            let radius = 12.5 + step as f32 * 0.8;
+            painter.circle_filled(center, radius, accent.gamma_multiply(0.045));
+        }
+        (accent, colour(palette.background))
     } else {
-        colour(palette.surface)
+        (colour(palette.surface), text)
     };
-    painter.circle_filled(center, 12.0, disc);
-    let glyph = if selected {
-        colour(palette.background)
-    } else {
-        text
-    };
+    painter.circle_filled(center, 12.5, disc);
     // One earbud inside a ring, as in the Huawei app: solid blocks sound, dotted lets it in.
     let ring = 7.6;
     painter.circle_filled(center + Vec2::new(0.9, -1.5), 2.5, glyph);
@@ -671,18 +663,13 @@ pub(super) fn noise_mode_button(
         painter.line_segment(line, Stroke::new(1.5_f32, glyph));
     }
 
-    let style = if selected {
-        heading_family()
-    } else {
-        egui::FontFamily::Proportional
-    };
     let label = painter.layout(
         label.to_owned(),
-        egui::FontId::new(CAPTION_SIZE, style),
+        egui::FontId::proportional(CAPTION_SIZE),
         text,
         (rect.width() - 8.0).max(1.0),
     );
-    let label_center = Pos2::new(rect.center().x, rect.top() + 46.0);
+    let label_center = Pos2::new(rect.center().x, rect.top() + 51.0);
     painter.galley(label_center - label.size() / 2.0, label, text);
     response
 }
@@ -1151,6 +1138,30 @@ mod tests {
         });
         harness.run();
         harness
+    }
+
+    #[test]
+    fn the_selected_noise_mode_is_reported_and_another_can_be_clicked() {
+        use crate::earbud_actions::NOISE_MODES;
+        let clicked = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = clicked.clone();
+        let mut harness = Harness::new_ui(move |ui| {
+            for (mode, label) in NOISE_MODES {
+                let selected = mode == EarbudAction::Transparency;
+                let palette = Palette::for_theme(false);
+                if noise_mode_button(ui, palette, mode, label, selected).clicked() {
+                    seen.set(Some(mode));
+                }
+            }
+        });
+        harness.run();
+        for (mode, label) in NOISE_MODES {
+            let on = harness.get_by_label(label).toggled() == Some(egui::accesskit::Toggled::True);
+            assert_eq!(on, mode == EarbudAction::Transparency, "{label}");
+        }
+        harness.get_by_label("Off").click();
+        harness.run();
+        assert_eq!(clicked.get(), Some(EarbudAction::Off));
     }
 
     #[test]
