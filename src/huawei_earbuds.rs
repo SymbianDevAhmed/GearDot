@@ -107,7 +107,7 @@ fn reported_noise_mode(stream: &[u8]) -> Option<u8> {
 #[cfg(windows)]
 pub mod windows {
     use super::{battery_report, reported_noise_mode, Report};
-    use crate::bt_serial::{Socket, SERIAL_PORT};
+    use crate::bt_serial::{Socket, Turn, SERIAL_PORT};
     use wireless_battery_monitor::preferences::normalized_device_name;
 
     // Read the overall level, component levels and charging state.
@@ -163,6 +163,7 @@ pub mod windows {
                 (expected == Action::ReadNoise || expected == mode).then_some(mode)
             })
         };
+        let _turn = Turn::wait(address);
         for channel in [Some(1), None] {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;
@@ -199,6 +200,7 @@ pub mod windows {
             [None, Some(1)]
         };
         let mut overall = None;
+        let _turn = Turn::wait(address);
         for channel in routes {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;

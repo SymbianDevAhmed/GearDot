@@ -1,7 +1,7 @@
 //! Bounded RFCOMM transport for already connected Bluetooth devices.
 use std::{
     mem::{size_of, zeroed},
-    ptr::null_mut,
+    ptr::{null, null_mut},
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -9,11 +9,52 @@ use windows_sys::{
     core::GUID,
     Win32::{
         Devices::Bluetooth::{AF_BTH, BTHPROTO_RFCOMM, SOCKADDR_BTH},
+        Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0},
         Networking::WinSock::*,
+        System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
     },
 };
 
 pub(crate) const SERIAL_PORT: u128 = 0x00001101_0000_1000_8000_00805f9b34fb;
+
+/// One process' turn to connect to a pair of earbuds. They take one serial connection at a time,
+/// while GearDot reads the battery, reads the noise mode and sets it from separate processes.
+pub(crate) struct Turn {
+    mutex: HANDLE,
+    held: bool,
+}
+
+impl Turn {
+    /// Waits up to 3 seconds for another process to finish, then goes ahead in any case.
+    pub(crate) fn wait(address: u64) -> Self {
+        let name: Vec<u16> = format!("Local\\GearDot.Earbuds.{address:012x}\0")
+            .encode_utf16()
+            .collect();
+        unsafe {
+            let mutex = CreateMutexW(null(), 0, name.as_ptr());
+            // A process that ended during its turn leaves the mutex abandoned, which is as good.
+            let held = !mutex.is_null()
+                && matches!(
+                    WaitForSingleObject(mutex, 3000),
+                    WAIT_OBJECT_0 | WAIT_ABANDONED
+                );
+            Self { mutex, held }
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        unsafe {
+            if self.held {
+                ReleaseMutex(self.mutex);
+            }
+            if !self.mutex.is_null() {
+                CloseHandle(self.mutex);
+            }
+        }
+    }
+}
 
 pub(crate) struct Socket(SOCKET);
 

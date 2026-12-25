@@ -1,5 +1,6 @@
 //! Earbuds page and earbud noise-control actions.
 use super::*;
+use crate::earbud_actions::NOISE_MODES;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// How often the open page asks for the mode, which the phone or a touch on the earbuds can change.
@@ -251,17 +252,8 @@ impl DetailsCard {
                                         let available = self.earbud_request.is_none();
                                         ui.add_enabled_ui(available, |ui| {
                                             ui.columns(3, |columns| {
-                                                // Named and ordered as in the Huawei phone app.
-                                                let modes = [
-                                                    (EarbudAction::Off, "Off"),
-                                                    (EarbudAction::Transparency, "Awareness"),
-                                                    (
-                                                        EarbudAction::NoiseCancelling,
-                                                        "Noise canceling",
-                                                    ),
-                                                ];
                                                 for (column, (value, label)) in
-                                                    columns.iter_mut().zip(modes)
+                                                    columns.iter_mut().zip(NOISE_MODES)
                                                 {
                                                     if noise_mode_button(
                                                         column,

@@ -19,6 +19,8 @@ use std::{
 
 /// Whether alerts are paused from a tray or widget menu; enables "Resume alerts".
 pub static ALERTS_PAUSED: AtomicBool = AtomicBool::new(false);
+/// True while earbuds with noise modes are connected, so the menus offer the modes.
+pub static NOISE_CONTROL: AtomicBool = AtomicBool::new(false);
 
 /// A temporary mute chosen from a right-click menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +29,7 @@ pub enum MuteChoice {
     Session,
     Resume,
 }
+use crate::earbud_actions::NOISE_MODES;
 use windows_sys::Win32::{
     Foundation::{
         GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -63,6 +66,7 @@ pub enum WidgetEvent {
     TaskbarFallback,
     Preference(WidgetPreference),
     Mute(MuteChoice),
+    Noise(crate::earbud_actions::Action),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -959,6 +963,23 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
     AppendMenuW(menu, MF_STRING, 1, wide("Devices").as_ptr());
     AppendMenuW(menu, MF_STRING, 4, wide("Settings").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, wide("Refresh now").as_ptr());
+    if NOISE_CONTROL.load(Ordering::Relaxed) {
+        let noise = CreatePopupMenu();
+        if !noise.is_null() {
+            for (index, (_, label)) in NOISE_MODES.into_iter().enumerate() {
+                AppendMenuW(noise, MF_STRING, 30 + index, wide(label).as_ptr());
+            }
+            if AppendMenuW(
+                menu,
+                MF_POPUP,
+                noise as usize,
+                wide("Noise control").as_ptr(),
+            ) == 0
+            {
+                DestroyMenu(noise);
+            }
+        }
+    }
     if !edge {
         let widget = CreatePopupMenu();
         if !widget.is_null() {
@@ -1040,6 +1061,7 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
         20 => Some(WidgetEvent::Mute(MuteChoice::Hour)),
         21 => Some(WidgetEvent::Mute(MuteChoice::Session)),
         22 => Some(WidgetEvent::Mute(MuteChoice::Resume)),
+        30..=32 => Some(WidgetEvent::Noise(NOISE_MODES[(chosen - 30) as usize].0)),
         _ => None,
     }
 }

@@ -37,7 +37,7 @@ mod window_motion;
 
 #[cfg(windows)]
 fn main() {
-    use wireless_battery_monitor::diagnostics::Log;
+    use wireless_battery_monitor::{crash_restart::Restarts, diagnostics::Log};
 
     if std::env::args().any(|arg| arg == "--clear-installed-startup") {
         if matches!(runtime::startup_enabled(), Ok(true)) {
@@ -110,8 +110,14 @@ fn main() {
     let settings = std::env::args().any(|arg| arg == "--settings");
     let demo = std::env::args().any(|arg| arg == "--demo");
     let window = demo || settings || std::env::args().any(|arg| arg == "--details");
+    let restarts = Restarts::from_args(std::env::args());
     let result: Result<(), Box<dyn std::error::Error>> = (|| {
-        let Some(_guard) = runtime::InstanceGuard::acquire(window)? else {
+        let guard = if restarts.is_some() && !window {
+            runtime::InstanceGuard::acquire_after_crash()?
+        } else {
+            runtime::InstanceGuard::acquire(window)?
+        };
+        let Some(_guard) = guard else {
             if !background && !demo {
                 let page = if settings {
                     runtime::DetailsPage::Settings
@@ -144,7 +150,13 @@ fn main() {
             }
             details::show(settings, demo)
         } else {
-            app::TrayApp::run(!background)
+            std::panic::catch_unwind(|| app::TrayApp::run(!background, restarts)).unwrap_or_else(
+                |_| {
+                    // The panic hook has logged the cause.
+                    runtime::restart_after_crash();
+                    std::process::exit(101);
+                },
+            )
         }
     })();
     if let Err(error) = result {

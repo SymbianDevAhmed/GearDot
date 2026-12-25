@@ -12,6 +12,13 @@ pub enum Action {
     NoiseCancelling,
 }
 
+/// The noise modes, named and ordered as in the Huawei phone app.
+pub const NOISE_MODES: [(Action, &str); 3] = [
+    (Action::Off, "Off"),
+    (Action::Transparency, "Awareness"),
+    (Action::NoiseCancelling, "Noise canceling"),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NoiseControl {
     Available,

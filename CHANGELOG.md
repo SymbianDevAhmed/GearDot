@@ -4,6 +4,9 @@
 
 ### New
 
+- GearDot starts again by itself after most crashes. It notes the crash in `monitor.log`, and stops trying after 3 restarts in 10 minutes. Choosing **Exit** still closes it.
+- The low battery alert for earbuds names the side that is low, such as "right earbud 15%", and each side has its own alert. There is also an alert when the charging case is low.
+- **Noise control** in the right-click menu of the GearDot icon and the taskbar indicator changes the mode of FreeBuds 6i, Pro 4 and Pro 5 without opening the window. It appears while one such pair is connected.
 - **My device isn't listed…** in Devices opens a report with the names and model IDs of your connected USB devices, so support for a missing device can be added. Bluetooth devices and serial numbers are left out.
 
 - **Read Logitech G435 battery** in Settings → Device profiles, for the older G435 receiver (`046D:0ACB`). It is off by default and appears only when that receiver is connected. Each read pauses the headset's sound and microphone for a second or two, so GearDot reads it at most every 15 minutes and only while no sound is playing. The level is an estimate from the battery voltage. Not yet tried on a real headset with GearDot.
@@ -16,6 +19,7 @@
 
 ### Fixed
 
+- Reading the battery, reading the noise mode and changing it now take turns on Huawei earbuds, which accept one connection at a time.
 - GearDot no longer closes by itself about 20 seconds after it starts on some PCs, which made every device disappear. Reported with AirPods Pro on a laptop.
 - AirPods and Beats keep their battery level between announcements. Each scan started from nothing, so the level, and the taskbar widget with it, vanished whenever the earbuds stayed quiet for a few seconds. The last level now stays for up to 5 minutes while Windows reports them connected.
 - Earbuds that report each side show the weaker side as their main level, or the side in use while the other one charges. The main level came from Windows, which rounds it, so a card could say 100% with the right side at 92%, and a low battery alert could come late. Seen on FreeBuds 6i and FreeArc.

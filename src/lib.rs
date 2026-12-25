@@ -1,4 +1,5 @@
 pub mod battery;
+pub mod crash_restart;
 pub mod protocol;
 
 #[cfg(windows)]
