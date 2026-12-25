@@ -201,8 +201,8 @@ impl Reading {
             container,
             earbuds,
             id,
-            name: self
-                .name
+            name: wireless_battery_monitor::registry_name(self.vid, self.pid)
+                .unwrap_or(&self.name)
                 .chars()
                 .filter(|c| !c.is_control())
                 .take(100)
@@ -1166,6 +1166,57 @@ mod tests {
         assert_eq!(inventory[0].name, "Fantech Helios Go XD5");
         assert_eq!(inventory[0].id, id);
         assert_eq!(inventory[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn a_receiver_many_brands_use_has_a_neutral_name_and_one_card() {
+        // 25A7:FA7C is in the Redragon M914, Fantech XD5, Lamzu Atlantis V2 and others, and the
+        // readers call every one of them the Fantech. On the other two the readers disagree.
+        for (ids, shown, first, second) in [
+            (
+                (0x25a7, 0xfa7c),
+                "Wireless gaming mouse",
+                "Fantech Helios Go XD5",
+                "Fantech Helios Go XD5",
+            ),
+            (
+                (0x25a7, 0xfa07),
+                "Areson wireless mouse",
+                "Redragon wireless device",
+                "Redragon wireless mouse",
+            ),
+            (
+                (0x36a7, 0xa880),
+                "WLMOUSE Beast X Max",
+                "WLmouse Beast X Max",
+                "WLMouse Beast MAX",
+            ),
+        ] {
+            let read = |name: &str| Reading {
+                vid: ids.0,
+                pid: ids.1,
+                ..reading(name)
+            };
+            // Windows shows the registry name, because the receiver only has a generic one.
+            let mut windows = read(shown).into_device("windows-").unwrap();
+            windows.battery = None;
+            let mut inventory = vec![windows];
+            merge(&mut inventory, vec![read(first)], "batteryhub-");
+            merge(&mut inventory, vec![read(second)], "wdbm-");
+            let names: Vec<_> = inventory
+                .iter()
+                .map(|device| device.name.as_str())
+                .collect();
+            assert_eq!(names, [shown]);
+            assert_eq!(inventory[0].battery.unwrap().percent, 74);
+
+            // The readers alone, before Windows lists the device.
+            let mut inventory = Vec::new();
+            merge(&mut inventory, vec![read(first)], "batteryhub-");
+            merge(&mut inventory, vec![read(second)], "wdbm-");
+            assert_eq!(inventory.len(), 1);
+            assert_eq!(inventory[0].name, shown);
+        }
     }
 
     #[test]

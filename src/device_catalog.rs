@@ -44,6 +44,10 @@ pub(crate) struct Profile {
     /// The display name used when Windows only supplies a generic name.
     pub name: String,
     pub kind: InputKind,
+    /// The battery readers' own names for this USB ID are replaced by `name`: several brands use
+    /// it, or the readers disagree, and each different name would be listed as another device.
+    #[serde(default)]
+    pub name_wins: bool,
     #[serde(default)]
     pub receiver: bool,
     #[serde(default)]
@@ -120,12 +124,14 @@ const GENERIC_WORDS: &[&str] = &[
     "composite",
     "device",
     "dongle",
+    "dual",
     "gaming",
     "ghz",
     "hid",
     "input",
     "keyboard",
     "mini",
+    "mode",
     "mouse",
     "nano",
     "optical",
@@ -512,6 +518,26 @@ mod tests {
     }
 
     #[test]
+    fn a_mouse_on_a_receiver_many_brands_use_is_not_named_after_one_of_them() {
+        // Its receiver, and the mouse itself on its cable.
+        for (pid, product) in [
+            (0xfa7c, "2.4G Wireless Receiver"),
+            (0xfa7b, "2.4G Dual Mode Mouse"),
+        ] {
+            let names = windows(&["USB Input Device", product]);
+            let sources = NameSources {
+                windows: &names,
+                product: Some(product),
+                catalog: lookup(0x25a7, pid).map(|profile| profile.name.as_str()),
+                fallback: "USB mouse",
+                vid: 0x25a7,
+                ..NameSources::default()
+            };
+            assert_eq!(display_name(&sources), "Wireless gaming mouse");
+        }
+    }
+
+    #[test]
     fn a_name_rule_applies_when_windows_only_has_generic_names() {
         let names = windows(&["USB Input Device"]);
         let sources = NameSources {
@@ -531,7 +557,7 @@ mod tests {
         for profile in catalog() {
             assert_eq!(profile.name.trim(), profile.name, "{}", profile.id);
             assert!(
-                !generic_name(&profile.name),
+                profile.name_wins || !generic_name(&profile.name),
                 "{} has a generic name",
                 profile.id
             );

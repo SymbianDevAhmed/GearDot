@@ -29,7 +29,9 @@
 - The Tezarre TK63 receiver (`25A7:FA17`) is listed as a keyboard instead of a mouse. The Keycool KC-84 uses the same receiver, so both names are shown. Its battery level is not supported yet.
 - The RIG WX1 headset (`047F:C05F`) is recognised when Windows lists it as speakers. Its battery level is not supported yet.
 
-- A device on a receiver that Windows only calls "2.4G Wireless Receiver" is listed once, with its model name, instead of twice. Reported with a mouse on `25A7:FA7C`.
+- A device on a receiver that Windows only calls "2.4G Wireless Receiver" is listed once instead of twice. Reported with a Redragon M914 on `25A7:FA7C`.
+- Mice on `25A7:FA7C` are shown as "Wireless gaming mouse", not "Fantech Helios Go XD5". Redragon, Fantech, Ardor Gaming and Lamzu mice all use this receiver ID, so GearDot cannot tell the model. Choose **Rename** in the device's menu to give it its own name.
+- Mice on the `25A7:FA07`, `25A7:FA08` and `36A7:A880` receivers are no longer listed twice when the bundled readers call them by different names.
 
 ## 1.1.0 — 2026-12-22
 

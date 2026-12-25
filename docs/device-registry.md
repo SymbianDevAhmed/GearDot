@@ -2,7 +2,7 @@
 
 This page is generated from `assets/devices/catalog.json`. Do not edit it by hand: run `GEARDOT_UPDATE_DOCS=1 cargo test` after changing the catalogue.
 
-The registry holds 218 USB endpoints for 147 models. 1 models are verified on hardware, 1 more are partly verified, 26 are reported working and 119 are unverified.
+The registry holds 220 USB endpoints for 148 models. 1 models are verified on hardware, 1 more are partly verified, 26 are reported working and 120 are unverified.
 
 - **Model code** is shared by every receiver and cable of one model.
 - **Battery** names GearDot's built-in reader. *Shared readers* means the bundled BatteryHub, W.D.B.M or HeadsetControl readers, or Windows, supply the level; see [Device compatibility](device-support.md).
@@ -76,6 +76,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | VXE Dragonfly R1 | `vxe-dragonfly-r1` | `3554:F58A` | `3554:F58C` | Shared readers | Unverified |
 | VXE MAD R | `vxe-mad-r` | `373B:1040`, `373B:104D` | `373B:103F` | GearDot MAD R | Partly verified (2 of 3) |
 | VXE R1 SE+ | `vxe-r1-se` | `3554:F58E`, `373B:1085` | `3554:F58F` | Shared readers | Unverified |
+| Wireless gaming mouse | `wireless-gaming-mouse` | `25A7:FA7C` | `25A7:FA7B` | Shared readers | Unverified |
 | WLMOUSE Beast X | `wlmouse-beast-x` | `36A7:A887` | — | Shared readers | Unverified |
 | WLMOUSE Beast X Max | `wlmouse-beast-x-max` | `36A7:A880` | — | Shared readers | Unverified |
 | WLMOUSE Beast X Mini | `wlmouse-beast-x-mini` | `36A7:A885` | — | Shared readers | Unverified |
