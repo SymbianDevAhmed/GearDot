@@ -63,7 +63,7 @@ See the [device compatibility guide](device-support.md) for models, USB IDs and 
 
 ### Earbud controls
 
-GearDot implements experimental **Off**, **Transparency** and **Noise cancelling** controls for FreeBuds 6i, FreeBuds Pro 4 and Pro 5. The app updates the selected mode after the device confirms it. The Pro 4 and Pro 5 implementations still need live GearDot verification on Windows. [OpenFreebuds Pro 4 Windows notes](https://github.com/melianmiko/OpenFreebuds/blob/main/docs/devices/HUAWEI_FreeBuds_Pro_4.md) · [HuaweiPods protocol reference](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/DeviceCapabilities.kt)
+GearDot implements experimental **Off**, **Awareness** and **Noise canceling** controls for FreeBuds 6i, FreeBuds Pro 4 and Pro 5. The app updates the selected mode after the device confirms it, and follows changes made on the phone or the earbuds while the page is open. The Pro 4 and Pro 5 implementations still need live GearDot verification on Windows. [OpenFreebuds Pro 4 Windows notes](https://github.com/melianmiko/OpenFreebuds/blob/main/docs/devices/HUAWEI_FreeBuds_Pro_4.md) · [HuaweiPods protocol reference](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/DeviceCapabilities.kt)
 
 ## Where GearDot keeps its data
 

@@ -6,28 +6,6 @@ use wireless_battery_monitor::preferences::{EarbudBatteries, PartBattery};
 pub struct Report {
     pub overall: Option<u8>,
     pub parts: EarbudBatteries,
-    /// Left, right and case, as sent. 1 is charging.
-    charging: [Option<u8>; 3],
-    /// Left and right, as sent. 1 is in the case.
-    in_case: [Option<u8>; 2],
-}
-
-impl Report {
-    /// The charging and case flags for the log, "?" where the earbuds sent none.
-    pub fn flags(&self) -> String {
-        let list = |flags: &[Option<u8>]| {
-            flags
-                .iter()
-                .map(|flag| flag.map_or_else(|| "?".into(), |flag| flag.to_string()))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        format!(
-            "charging L R case = {} · in case L R = {}",
-            list(&self.charging),
-            list(&self.in_case)
-        )
-    }
 }
 
 fn crc(bytes: &[u8]) -> u16 {
@@ -48,7 +26,7 @@ fn parse_report(mut fields: &[u8], pro_5: bool) -> Option<Report> {
     let mut overall = None;
     let mut levels = &[][..];
     let mut charging = &[][..];
-    let mut reported_in_case = &[][..];
+    let mut in_case = &[][..];
     while !fields.is_empty() {
         let (&tag, rest) = fields.split_first()?;
         let (&length, rest) = rest.split_first()?;
@@ -57,13 +35,11 @@ fn parse_report(mut fields: &[u8], pro_5: bool) -> Option<Report> {
             (1, [percent @ 0..=100]) => overall = Some(*percent),
             (2, value) => levels = value,
             (3, value) => charging = value,
-            (5, value) => reported_in_case = value,
+            (5, value) if pro_5 => in_case = value,
             _ => {}
         }
         fields = remainder;
     }
-    // Only the Pro 5 is known to report an empty bud, so the others leave zero as unknown.
-    let in_case = if pro_5 { reported_in_case } else { &[] };
     let part = |index| {
         let percent = *levels.get(index)?;
         // Zero is ambiguous for a bud unless the Pro 5 confirms it is out of the case.
@@ -77,12 +53,7 @@ fn parse_report(mut fields: &[u8], pro_5: bool) -> Option<Report> {
         right: part(1),
         case: part(2),
     };
-    (overall.is_some() || parts != EarbudBatteries::default()).then_some(Report {
-        overall,
-        parts,
-        charging: [0, 1, 2].map(|index| charging.get(index).copied()),
-        in_case: [0, 1].map(|index| reported_in_case.get(index).copied()),
-    })
+    (overall.is_some() || parts != EarbudBatteries::default()).then_some(Report { overall, parts })
 }
 
 fn frames<'a>(
@@ -292,10 +263,6 @@ mod tests {
         let report = battery_report(&frame, false).unwrap();
         assert_eq!(report.overall, Some(96));
         assert_eq!(report.parts.summary(), "L 96% ⚡ · R 100% ⚡ · Case 19%");
-        assert_eq!(
-            report.flags(),
-            "charging L R case = 1 1 0 · in case L R = 1 1"
-        );
     }
 
     #[test]

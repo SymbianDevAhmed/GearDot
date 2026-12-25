@@ -21,7 +21,7 @@ Other earbuds can use the Windows overall battery report if available. Liberty, 
 
 ## Earbud controls
 
-Pin is shared with the Devices page. Disconnect asks the Windows Bluetooth stack to drop the selected classic Bluetooth connection and keeps the pairing. FreeBuds 6i, FreeBuds Pro 4 and FreeBuds Pro 5 have experimental Off, Transparency and Noise cancelling controls. The selected mode is shown after a confirmed response. The Huawei mode implementation follows the [HuaweiPods command reference](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/HuaweiAncPackets.kt). These Windows actions require live hardware verification.
+Pin is shared with the Devices page. Disconnect asks the Windows Bluetooth stack to drop the selected classic Bluetooth connection and keeps the pairing. FreeBuds 6i, FreeBuds Pro 4 and FreeBuds Pro 5 have experimental Off, Awareness and Noise canceling controls, named as in the Huawei app. The selected mode is shown after a confirmed response. While the Earbuds page is open and in use, GearDot reads the mode every 10 seconds, so a change made on the phone or the earbuds shows too. The Huawei mode implementation follows the [HuaweiPods command reference](https://github.com/Nshpiter/HuaweiPods/blob/main/app/src/main/java/moe/chenxy/huaweipods/pods/HuaweiAncPackets.kt). These Windows actions require live hardware verification.
 
 ## References
 

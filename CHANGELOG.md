@@ -10,6 +10,8 @@
 
 ### Changed
 
+- Noise control for Huawei earbuds uses the names and symbols of the Huawei app: Off, Awareness and Noise canceling. The page now follows a mode changed on the phone or the earbuds within about 10 seconds, so **Check current mode** is gone.
+
 - **Send report…** in a device's menu replaces **Report on GitHub…**. It uses the detected device name instead of a name you gave the device, and long reports are shortened so the browser can open them.
 
 ### Fixed

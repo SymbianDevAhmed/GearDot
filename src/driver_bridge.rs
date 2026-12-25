@@ -1,6 +1,5 @@
 //! Normalize readings from vendor backends before matching the Windows device list.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use wireless_battery_monitor::battery::Connection;
 use wireless_battery_monitor::preferences::{
@@ -28,9 +27,6 @@ struct Reading {
     vid: u16,
     pid: u16,
     earbuds: Option<EarbudBatteries>,
-    /// Charging and case flags as the earbuds sent them, for the log.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    flags: String,
 }
 
 fn missing_percent() -> i32 {
@@ -285,21 +281,6 @@ fn main_bud(parts: EarbudBatteries) -> Option<PartBattery> {
         .into_iter()
         .flatten()
         .min_by_key(|part| (part.charging, part.percent))
-}
-
-/// The earbuds whose charging or case flags differ from the last scan, one log line each.
-fn changed_flags(known: &mut BTreeMap<String, String>, readings: &[Reading]) -> Vec<String> {
-    readings
-        .iter()
-        .filter(|reading| !reading.flags.is_empty())
-        .filter(|reading| {
-            known
-                .insert(reading.key.clone(), reading.flags.clone())
-                .as_ref()
-                != Some(&reading.flags)
-        })
-        .map(|reading| format!("{}: {}", reading.name, reading.flags))
-        .collect()
 }
 
 fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &str) {
@@ -590,16 +571,7 @@ pub fn poll(
             ("Soundcore earbuds", "soundcore-", soundcore),
         ] {
             match task.join() {
-                Ok(Ok(readings)) => {
-                    static FLAGS: std::sync::Mutex<BTreeMap<String, String>> =
-                        std::sync::Mutex::new(BTreeMap::new());
-                    let mut known = FLAGS.lock().unwrap_or_else(|error| error.into_inner());
-                    for change in changed_flags(&mut known, &readings) {
-                        let _ = wireless_battery_monitor::diagnostics::Log::Monitor
-                            .event("earbuds", &change);
-                    }
-                    merge(devices, readings, prefix);
-                }
+                Ok(Ok(readings)) => merge(devices, readings, prefix),
                 Ok(Err(error)) => {
                     let _ = wireless_battery_monitor::diagnostics::Log::Monitor
                         .event("device driver", &format!("{family}: {error}"));
@@ -800,14 +772,13 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
         let readings: Vec<_> = crate::bluetooth::classic_battery_candidates(supported)?
             .into_iter()
             .filter_map(|(address, device)| {
-                let (parts, overall, flags) = if huawei {
+                let (parts, overall) = if huawei {
                     let report = crate::huawei_earbuds::windows::probe(address, &device.name)?;
-                    (report.parts, report.overall, report.flags())
+                    (report.parts, report.overall)
                 } else {
                     (
                         crate::soundcore_earbuds::windows::probe(address, &device.name)?,
                         None,
-                        String::new(),
                     )
                 };
                 let battery = main_bud(parts);
@@ -825,7 +796,6 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
                     charging: battery.is_some_and(|part| part.charging),
                     connected: true,
                     earbuds: (parts != EarbudBatteries::default()).then_some(parts),
-                    flags,
                     ..Reading::default()
                 })
             })
@@ -886,7 +856,6 @@ fn from_batteryhub(devices: Vec<batteryhub::device::DeviceStatus>) -> Vec<Readin
                 vid,
                 pid,
                 earbuds,
-                flags: String::new(),
             }
         })
         .collect()
@@ -1127,24 +1096,6 @@ mod tests {
         // The side in the closed case is not reported.
         assert_eq!(level(None, Some((86, false))), Some((86, false)));
         assert_eq!(level(None, None), None);
-    }
-
-    #[test]
-    fn earbud_flags_are_logged_once_per_change() {
-        let buds = |flags: &str| {
-            [Reading {
-                flags: flags.into(),
-                ..reading("HUAWEI FreeBuds 6i")
-            }]
-        };
-        let mut known = BTreeMap::new();
-        assert!(changed_flags(&mut known, &buds("")).is_empty());
-        assert_eq!(
-            changed_flags(&mut known, &buds("charging 0 0 0")),
-            ["HUAWEI FreeBuds 6i: charging 0 0 0"]
-        );
-        assert!(changed_flags(&mut known, &buds("charging 0 0 0")).is_empty());
-        assert_eq!(changed_flags(&mut known, &buds("charging 1 1 0")).len(), 1);
     }
 
     #[test]

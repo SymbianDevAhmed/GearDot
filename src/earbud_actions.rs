@@ -33,6 +33,11 @@ impl NoiseControl {
 }
 
 pub fn request(id: &str, action: Action) -> io::Result<Option<Action>> {
+    // The earbuds take one connection at a time, so a click waits for a running background read.
+    static CONNECTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _connection = CONNECTION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let action = serde_json::to_string(&action).map_err(io::Error::other)?;
     crate::bluetooth::run_probe(
         &std::env::current_exe()?,
