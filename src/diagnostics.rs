@@ -333,6 +333,31 @@ pub const PROBLEMS: [&str; 7] = [
     "Something else",
 ];
 
+/// The report form's answers, which are in English and Arabic.
+const FORM_ARABIC: [(&str, &str); 10] = [
+    (NOT_SHOWN, "الجهاز مش ظاهر"),
+    ("Device shown twice", "الجهاز ظاهر مرتين"),
+    ("Wrong name", "الاسم غلط"),
+    ("Wrong battery level", "نسبة البطارية غلط"),
+    ("No battery level", "نسبة البطارية مش ظاهرة"),
+    ("Everything works", "كله شغال"),
+    ("Something else", "حاجة تانية"),
+    ("2.4 GHz receiver (dongle)", "ريسيفر"),
+    ("USB cable", "كابل"),
+    ("Bluetooth", "بلوتوث"),
+];
+
+/// The form fills in an answer only when it matches the whole text of a choice.
+fn form_answer(answer: &str) -> String {
+    FORM_ARABIC
+        .iter()
+        .find(|(english, _)| *english == answer)
+        .map_or_else(
+            || answer.to_owned(),
+            |(english, arabic)| format!("{english} · {arabic}"),
+        )
+}
+
 /// A report the person can check and change before a page opens with it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReportDraft {
@@ -410,13 +435,15 @@ fn report_url(form: Option<ReportForm>, draft: &ReportDraft) -> String {
     let version = Some(env!("CARGO_PKG_VERSION"));
     let device = draft.device();
     let title = device.map(|name| format!("Device: {name}"));
+    let form_problem = draft.problem.map(form_answer);
+    let form_connection = draft.connection.map(form_answer);
     let (mut url, fields, report_field) = match form {
         Some(form) => (
             format!("{}?usp=pp_url", form.url),
             vec![
                 (form.device, device),
-                (form.problem, draft.problem),
-                (form.connection, draft.connection),
+                (form.problem, form_problem.as_deref()),
+                (form.connection, form_connection.as_deref()),
                 (form.version, version),
             ],
             form.report,
@@ -602,12 +629,26 @@ mod tests {
             draft.url(Some(FORM)),
             format!(
                 "https://docs.google.com/forms/d/e/example/viewform?usp=pp_url\
-                 &entry.1=RIG%20WX1&entry.2=Device%20not%20shown&entry.4={}\
+                 &entry.1=RIG%20WX1&entry.2={}&entry.4={}\
                  &entry.5=-%20047F%3AC05F%20RIG%0A",
+                percent_encode("Device not shown · الجهاز مش ظاهر"),
                 env!("CARGO_PKG_VERSION")
             )
         );
         assert_eq!(draft.form_url().is_some(), REPORT_FORM.is_some());
+    }
+
+    #[test]
+    fn every_answer_is_in_both_languages_on_the_form() {
+        let connections = [Connection::Dongle, Connection::Usb, Connection::Bluetooth]
+            .map(|connection| ReportDraft::for_device(connection, String::new()).connection);
+        for answer in PROBLEMS.into_iter().map(Some).chain(connections) {
+            let answer = answer.unwrap();
+            assert!(
+                form_answer(answer).starts_with(&format!("{answer} · ")),
+                "{answer}"
+            );
+        }
     }
 
     #[test]
