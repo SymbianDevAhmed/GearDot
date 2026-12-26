@@ -167,13 +167,11 @@ fn write_device_rows(
             || "Battery unavailable".into(),
             |level| format!("{level}% Windows-reported"),
         );
-        add(
-            &reading.profile_id(),
-            &reading.name,
-            Connection::Bluetooth,
-            &battery,
-            None,
+        let id = selection.map_or_else(
+            || reading.profile_id(),
+            |(_, settings)| snapshot.bluetooth_profile_id(reading, now, settings),
         );
+        add(&id, &reading.name, Connection::Bluetooth, &battery, None);
     }
     for input in snapshot.preferred_inputs(now) {
         let mut battery = if let Some(reading) = input.battery {
@@ -829,6 +827,27 @@ mod tests {
             assert!(!text.contains(excluded));
         }
         assert!(report_for_device(&snapshot, 100, &settings, "missing").is_none());
+    }
+
+    #[test]
+    fn a_bluetooth_card_known_by_its_container_has_a_report() {
+        use crate::preferences::BluetoothReading;
+        let settings = Settings::default();
+        let snapshot = LiveSnapshot {
+            bluetooth_checked_at: 100,
+            bluetooth: vec![BluetoothReading {
+                container: Some("unit-one".into()),
+                id: "bt-one".into(),
+                name: "Ahmed's Buds3 Pro".into(),
+                percent: Some(80),
+                kind: None,
+            }],
+            ..Default::default()
+        };
+        let card = snapshot.bluetooth_profile_id(&snapshot.bluetooth[0], 100, &settings);
+        let text = report_for_device(&snapshot, 100, &settings, &card).unwrap();
+        assert!(text.contains("- Buds3 Pro | Bluetooth | 80% Windows-reported"));
+        assert!(!text.contains("unit-one"));
     }
 
     #[test]

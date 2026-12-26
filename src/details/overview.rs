@@ -656,19 +656,13 @@ impl DetailsCard {
                 );
             }
             Some(CardAction::SendReport) => {
-                let report = wireless_battery_monitor::diagnostics::report_for_device(
-                    snapshot,
-                    now,
-                    &self.original,
-                    id,
-                )
-                .unwrap_or_default();
-                self.report_dialog = Some(
-                    wireless_battery_monitor::diagnostics::ReportDraft::for_device(
-                        card.connection,
-                        report,
-                    ),
-                );
+                use wireless_battery_monitor::diagnostics::{report_for_device, ReportDraft};
+                self.report_dialog = report_for_device(snapshot, now, &self.original, id)
+                    .map(|report| ReportDraft::for_device(card.connection, report));
+                self.messages[self.page as usize] = self
+                    .report_dialog
+                    .is_none()
+                    .then(|| (false, "Device report unavailable.".into()));
             }
             Some(CardAction::Link) => {
                 let candidates = snapshot
