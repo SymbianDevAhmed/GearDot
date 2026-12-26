@@ -16,6 +16,8 @@
 
 - **Send report…** in a device's menu replaces **Report on GitHub…**. It uses the detected device name instead of a name you gave the device, and long reports are shortened so the browser can open them.
 
+- A laptop's own touchpad and keyboard, such as "HIDI2C Device", are no longer listed under **No battery reading**. GearDot leaves out the mice and keyboards that Windows says are part of the computer.
+
 ### Fixed
 
 - Reading the battery, reading the noise mode and changing it now take turns on Huawei earbuds, which accept one connection at a time.

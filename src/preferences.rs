@@ -275,6 +275,12 @@ pub fn device_container_key(bytes: &[u8; 16]) -> Option<String> {
         .then(|| local_id("unit-", bytes))
 }
 
+/// The container Windows gives to the computer itself and to the devices built into it, such as a
+/// laptop's own touchpad: {00000000-0000-0000-ffff-ffffffffffff}.
+pub fn is_computer_container(bytes: &[u8; 16]) -> bool {
+    bytes[..8] == [0; 8] && bytes[8..] == [0xff; 8]
+}
+
 /// Accept a Windows GUID emitted by a reader and encode it like a native GUID property.
 pub fn device_container_from_guid(guid: &str) -> Option<String> {
     let guid = guid.trim_matches(['{', '}']);
@@ -2699,6 +2705,18 @@ mod connection_identity_tests {
         ];
         assert_eq!(snapshot.preferred_inputs(1).count(), 2);
         assert_eq!(snapshot.connected_bluetooth(1).count(), 1);
+    }
+
+    #[test]
+    fn only_the_computer_itself_has_the_computer_container() {
+        let mut computer = [0xff; 16];
+        computer[..8].fill(0);
+        assert!(is_computer_container(&computer));
+        // No container at all, and a mouse on a USB port.
+        assert!(!is_computer_container(&[0; 16]));
+        let mut mouse = computer;
+        mouse[0] = 1;
+        assert!(!is_computer_container(&mouse));
     }
 
     #[test]

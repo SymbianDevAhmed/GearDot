@@ -153,6 +153,17 @@ pub fn connected_inputs() -> InputScan {
         if matches!(reader, Reader::G435 | Reader::MadR) {
             continue;
         }
+        // A laptop's own touchpad and keyboard have no battery to show. Keep the built-in controller
+        // of a handheld console, and known models, in case a PC wrongly calls a USB port internal.
+        if kind != InputKind::Gamepad
+            && profile.is_none()
+            && nodes
+                .first()
+                .and_then(|(node, _)| container_bytes(*node))
+                .is_some_and(|bytes| crate::preferences::is_computer_container(&bytes))
+        {
+            continue;
+        }
         let own_nodes =
             crate::usb_inventory::own_node_count(nodes.iter().map(|(_, id)| id.as_str()));
         let own_nodes = &nodes[..own_nodes];
@@ -538,6 +549,10 @@ fn container_identity(path: &str) -> Option<String> {
 }
 
 fn container_key(node: u32) -> Option<String> {
+    crate::preferences::device_container_key(&container_bytes(node)?)
+}
+
+fn container_bytes(node: u32) -> Option<[u8; 16]> {
     let mut bytes = [0u8; 16];
     let mut length = bytes.len() as u32;
     let mut kind = 0;
@@ -551,10 +566,7 @@ fn container_key(node: u32) -> Option<String> {
             0,
         )
     };
-    if result != CR_SUCCESS || kind != DEVPROP_TYPE_GUID || length != 16 {
-        return None;
-    }
-    crate::preferences::device_container_key(&bytes)
+    (result == CR_SUCCESS && kind == DEVPROP_TYPE_GUID && length == 16).then_some(bytes)
 }
 
 #[cfg(test)]
