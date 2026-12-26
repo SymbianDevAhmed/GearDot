@@ -121,19 +121,14 @@ impl DeviceGlyph {
 fn is_earbud_name(name: &str) -> bool {
     [
         "freearc",
-        "freebuds",
         "k20i",
         "life p2 mini",
         "earbud",
         "airpods",
-        "galaxy buds",
-        "gamebuds",
-        "inzone buds",
-        "linkbuds",
-        "pixel buds",
+        // FreeBuds, Pixel Buds, and "Ahmed's Buds3 Pro", as Samsung names Galaxy Buds.
+        "buds",
         "wf-1000",
         "wf-c",
-        "cmf buds",
         "nothing ear",
         "space travel",
     ]
@@ -291,5 +286,27 @@ impl BatteryIcon {
             }
         }
         Ok(Icon::from_rgba(rgba, 32, 32)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn earbuds_are_known_by_name_without_a_level_for_each_side() {
+        for name in [
+            "Ahmed's Buds3 Pro",
+            "Galaxy Buds2",
+            "HUAWEI FreeBuds 6i",
+            "Pixel Buds Pro",
+        ] {
+            let glyph = DeviceGlyph::for_bluetooth(name, Some(InputKind::Headset));
+            assert_eq!(glyph, DeviceGlyph::Earbuds, "{name}");
+        }
+        let headset = DeviceGlyph::for_bluetooth("G435 Gaming Headset", Some(InputKind::Headset));
+        assert_eq!(headset, DeviceGlyph::Headset);
+        let mouse = DeviceGlyph::for_bluetooth("LIFT", Some(InputKind::Mouse));
+        assert_eq!(mouse, DeviceGlyph::Mouse);
     }
 }
