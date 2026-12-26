@@ -13,9 +13,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run watch 51959514345 -R $env:GITHUB_REPOSITORY --exit-status --interval 10 | Select-Object -Last 3
+          gh run watch 51960043055 -R $env:GITHUB_REPOSITORY --exit-status --interval 10 | Select-Object -Last 3
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh run download 51959514345 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
+          gh run download 51960043055 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
           Expand-Archive "$env:RUNNER_TEMP/build/GearDot-Portable.zip" "$env:RUNNER_TEMP/window"
           Get-ChildItem "$env:RUNNER_TEMP/window/*.exe" | ForEach-Object { "HASH $((Get-FileHash $_).Hash.ToLower()) $($_.Name)" }
       - name: Scan it with Microsoft Defender
@@ -50,6 +50,27 @@ jobs:
           Start-Sleep 25
           Get-Process GearDot | ForEach-Object { "WINDOW $($_.Id) '$($_.MainWindowTitle)' responding=$($_.Responding)" }
           Save-Screen devices
+          # Show made-up Galaxy Buds3 Pro on the Earbuds page, to see their noise modes.
+          Add-Type 'using System; using System.Runtime.InteropServices; public struct R { public int L, T, Rt, B; } public static class U { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); }'
+          $window = Get-Process GearDot | Where-Object MainWindowTitle | Select-Object -First 1
+          $r = New-Object R
+          [void][U]::GetWindowRect($window.MainWindowHandle, [ref]$r)
+          "RECT $($r.L) $($r.T) $($r.Rt) $($r.B)"
+          $live = "$env:LOCALAPPDATA/GearDot/runtime/live-status.json"
+          function Write-Buds {
+            try {
+              $json = Get-Content $live -Raw | ConvertFrom-Json -AsHashtable
+              $json.bluetooth = @(@{ container = 'unit-example'; id = 'bt-example'; name = "Ahmed's Buds3 Pro"; percent = 100; kind = 'Headset' })
+              $json.bluetooth_checked_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+              $json | ConvertTo-Json -Depth 20 | Set-Content $live
+            } catch { "BUDS $_" }
+          }
+          Write-Buds
+          [void][U]::SetCursorPos($r.L + 40, $r.T + 127)
+          Start-Sleep -Milliseconds 300
+          [U]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+          1..20 | ForEach-Object { Write-Buds; Start-Sleep -Milliseconds 250 }
+          Save-Screen earbuds
           Get-Process GearDot | Where-Object MainWindowTitle | Stop-Process
           Start-Sleep 2
           Start-Process "$folder/GearDot.exe" -ArgumentList '--settings'
