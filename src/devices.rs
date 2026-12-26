@@ -50,7 +50,7 @@ pub struct InputScan {
 pub fn connected_inputs() -> InputScan {
     use crate::preferences::{InputKind, InputPeripheral, InputStatus};
     use crate::usb_inventory::{collapse_interfaces, physical_bus, UsbInterface};
-    use hidapi::{BusType, HidApi};
+    use hidapi::HidApi;
     use windows_sys::Win32::UI::Input::XboxController::*;
 
     keep_runtime_loaded();
@@ -136,12 +136,7 @@ pub fn connected_inputs() -> InputScan {
             .into_iter()
             .flat_map(ancestors)
             .collect();
-        let hid_bus = match device.bus_type() {
-            BusType::Usb => Connection::Usb,
-            BusType::Bluetooth => Connection::Bluetooth,
-            _ => Connection::Unknown,
-        };
-        let bus = physical_bus(hid_bus, nodes.iter().map(|(_, id)| id.as_str()));
+        let bus = physical_bus(hid_bus(device), nodes.iter().map(|(_, id)| id.as_str()));
         // Connected Bluetooth devices are enumerated independently by radio identity.
         if bus == Connection::Bluetooth {
             continue;
@@ -403,6 +398,51 @@ pub fn usb_devices() -> Result<Vec<crate::diagnostics::UsbDevice>, String> {
         }
     }
     Ok(devices.into_values().collect())
+}
+
+/// The physical units behind each USB ID of the connected Bluetooth HID devices. An ID that is also
+/// in use over USB is left out: a reading that names only the ID could then be of either device.
+pub fn bluetooth_units() -> std::collections::BTreeMap<(u16, u16), Vec<String>> {
+    let Ok(api) = hidapi::HidApi::new() else {
+        return Default::default();
+    };
+    let mut units = std::collections::BTreeMap::<_, Vec<String>>::new();
+    let mut unclear = std::collections::BTreeSet::new();
+    for device in api.device_list() {
+        let ids = (device.vendor_id(), device.product_id());
+        let path = device.path().to_string_lossy().to_ascii_lowercase();
+        let nodes: Vec<_> = hid_instance_id(&path)
+            .as_deref()
+            .into_iter()
+            .flat_map(ancestors)
+            .collect();
+        let bus = crate::usb_inventory::physical_bus(
+            hid_bus(device),
+            nodes.iter().map(|(_, id)| id.as_str()),
+        );
+        let unit = nodes
+            .first()
+            .filter(|_| bus == Connection::Bluetooth)
+            .and_then(|(node, _)| container_key(*node));
+        let Some(unit) = unit else {
+            unclear.insert(ids);
+            continue;
+        };
+        let units = units.entry(ids).or_default();
+        if !units.contains(&unit) {
+            units.push(unit);
+        }
+    }
+    units.retain(|ids, _| !unclear.contains(ids));
+    units
+}
+
+fn hid_bus(device: &hidapi::DeviceInfo) -> Connection {
+    match device.bus_type() {
+        hidapi::BusType::Usb => Connection::Usb,
+        hidapi::BusType::Bluetooth => Connection::Bluetooth,
+        _ => Connection::Unknown,
+    }
 }
 
 fn hid_instance_id(path: &str) -> Option<String> {

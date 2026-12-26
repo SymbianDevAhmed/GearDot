@@ -283,6 +283,33 @@ fn main_bud(parts: EarbudBatteries) -> Option<PartBattery> {
         .min_by_key(|part| (part.charging, part.percent))
 }
 
+type BluetoothUnits = std::collections::BTreeMap<(u16, u16), Vec<String>>;
+
+/// Tells which Bluetooth device a reading belongs to. The readers name only its USB ID, so without
+/// this it had its own card beside the one from Windows, which often has another name for it.
+fn find_bluetooth_units(readings: &mut [Reading], units: impl FnOnce() -> BluetoothUnits) {
+    let mut unknown: Vec<_> = readings
+        .iter_mut()
+        .filter(|r| {
+            matches!(r.via.as_str(), "USB / Bluetooth" | "Bluetooth")
+                && r.container.is_none()
+                && !r.key.starts_with("bt:")
+                && r.pid != 0
+        })
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
+    let units = units();
+    for reading in &mut unknown {
+        // With two of the same model the reading could be of either, so it stays on its own.
+        if let Some([unit]) = units.get(&(reading.vid, reading.pid)).map(Vec::as_slice) {
+            reading.via = "Bluetooth".into();
+            reading.container = Some(unit.clone());
+        }
+    }
+}
+
 fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &str) {
     let entries: Vec<_> = readings
         .into_iter()
@@ -547,6 +574,10 @@ pub fn poll(
                     });
                     let _ = wireless_battery_monitor::diagnostics::Log::Monitor
                         .event("device driver", &format!("{prefix} responded"));
+                    find_bluetooth_units(
+                        &mut readings,
+                        wireless_battery_monitor::devices::bluetooth_units,
+                    );
                     merge(devices, readings, prefix);
                 }
                 Err(error) => {
@@ -1223,47 +1254,74 @@ mod tests {
     fn a_bluetooth_mouse_with_two_names_is_one_card() {
         use wireless_battery_monitor::preferences::{BluetoothReading, LiveSnapshot};
         // Issue 20: Windows lists the mouse as "LIFT"; both readers use the mouse's own name.
-        let cards = |via: &str, container: Option<&str>| {
-            let own_name = || Reading {
-                key: "logi:b031:255".into(),
-                via: via.into(),
-                container: container.map(Into::into),
-                vid: 0x046d,
-                pid: 0xb031,
-                percent: 50,
-                ..reading("Logitech LIFT VERTICAL ERGONOMIC MOUSE")
-            };
+        let cards = |mice: &[&str], units: &[&str]| {
             let mut input_peripherals = Vec::new();
-            merge(&mut input_peripherals, vec![own_name()], "batteryhub-");
-            merge(&mut input_peripherals, vec![own_name()], "wdbm-");
+            for provider in ["batteryhub-", "wdbm-"] {
+                let mut readings: Vec<_> = (0..mice.len())
+                    .map(|index| Reading {
+                        key: format!("logi:unit:{index}"),
+                        via: "USB / Bluetooth".into(),
+                        vid: 0x046d,
+                        pid: 0xb031,
+                        percent: 50,
+                        ..reading("Logitech LIFT VERTICAL ERGONOMIC MOUSE")
+                    })
+                    .collect();
+                find_bluetooth_units(&mut readings, || {
+                    let units = units.iter().map(|unit| unit.to_string()).collect();
+                    [((0x046d, 0xb031), units)].into()
+                });
+                merge(&mut input_peripherals, readings, provider);
+            }
             let snapshot = LiveSnapshot {
                 bluetooth_checked_at: 1,
                 inputs_checked_at: 1,
-                bluetooth: vec![BluetoothReading {
-                    id: "bt-lift".into(),
-                    name: "LIFT".into(),
-                    percent: Some(50),
-                    kind: None,
-                    container: Some("lift".into()),
-                }],
+                bluetooth: mice
+                    .iter()
+                    .map(|unit| BluetoothReading {
+                        id: format!("bt-{unit}"),
+                        name: "LIFT".into(),
+                        percent: Some(50),
+                        kind: None,
+                        container: Some(unit.to_string()),
+                    })
+                    .collect(),
                 input_peripherals,
                 ..Default::default()
             };
-            let mut names: Vec<_> = snapshot
-                .connected_bluetooth(1)
-                .map(|r| format!("{} (Windows)", r.name))
-                .collect();
-            names.extend(
-                snapshot
-                    .preferred_inputs(1)
-                    .map(|d| format!("{} ({:?})", d.name, d.connection())),
-            );
-            names
+            let windows = snapshot.connected_bluetooth(1).map(|r| r.name.clone());
+            let readers = snapshot
+                .preferred_inputs(1)
+                .map(|d| format!("{} ({:?})", d.name, d.connection()));
+            windows.chain(readers).collect::<Vec<_>>()
         };
-        let one = ["Logitech LIFT VERTICAL ERGONOMIC MOUSE (Bluetooth)"];
-        assert_eq!(cards("Bluetooth", Some("lift")), one);
-        // Fails for now: this is what the readers really send.
-        assert_eq!(cards("USB / Bluetooth", None), one);
+        assert_eq!(
+            cards(&["mouse"], &["mouse"]),
+            ["Logitech LIFT VERTICAL ERGONOMIC MOUSE (Bluetooth)"]
+        );
+        // Neither of two such mice may disappear, whichever one a reading belongs to.
+        let two = cards(&["first", "second"], &["first", "second"]);
+        assert_eq!(two.iter().filter(|name| *name == "LIFT").count(), 2);
+    }
+
+    #[test]
+    fn only_a_reading_without_its_device_is_looked_up() {
+        let mut readings = [
+            Reading {
+                vid: 0x046d,
+                pid: 0xc548,
+                ..reading("behind a receiver")
+            },
+            Reading {
+                key: "bt:{01234567-89ab-cdef-0123-456789abcdef}".into(),
+                via: "Bluetooth".into(),
+                vid: 0x046d,
+                pid: 0xb031,
+                ..reading("already known")
+            },
+        ];
+        find_bluetooth_units(&mut readings, || panic!("not needed"));
+        assert!(readings.iter().all(|r| r.container.is_none()));
     }
 
     #[test]
