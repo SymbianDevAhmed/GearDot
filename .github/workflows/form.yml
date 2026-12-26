@@ -1,0 +1,14 @@
+name: Look at the report form
+on:
+  push:
+    branches: [diag-form]
+permissions:
+  contents: read
+jobs:
+  view:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm i --no-save --silent playwright-core
+      - run: node view.mjs
