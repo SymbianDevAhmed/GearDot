@@ -16,6 +16,8 @@ mod driver_bridge;
 mod earbud_actions;
 #[cfg(windows)]
 mod edge_hover;
+#[cfg(any(windows, test))]
+mod galaxy_buds;
 #[cfg(windows)]
 mod hid_discovery;
 #[cfg(any(windows, test))]

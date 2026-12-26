@@ -10,18 +10,32 @@ pub enum Action {
     Off,
     Transparency,
     NoiseCancelling,
+    Adaptive,
 }
 
-/// The noise modes, named and ordered as in the Huawei phone app.
-pub const NOISE_MODES: [(Action, &str); 3] = [
+/// Noise modes in the order they are shown, with the names the maker's phone app gives them.
+pub type NoiseModes = &'static [(Action, &'static str)];
+
+const HUAWEI_MODES: NoiseModes = &[
     (Action::Off, "Off"),
     (Action::Transparency, "Awareness"),
+    (Action::NoiseCancelling, "Noise canceling"),
+];
+const SAMSUNG_MODES: NoiseModes = &[
+    (Action::Off, "Off"),
+    (Action::Transparency, "Ambient sound"),
+    (Action::NoiseCancelling, "Noise canceling"),
+];
+const SAMSUNG_ADAPTIVE_MODES: NoiseModes = &[
+    (Action::Off, "Off"),
+    (Action::Transparency, "Ambient sound"),
+    (Action::Adaptive, "Adaptive"),
     (Action::NoiseCancelling, "Noise canceling"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NoiseControl {
-    Available,
+    Available(NoiseModes),
     NoModes,
     Unavailable,
 }
@@ -29,12 +43,25 @@ pub enum NoiseControl {
 impl NoiseControl {
     pub fn for_model(name: &str) -> Self {
         if crate::huawei_earbuds::windows::supports_noise(name) {
-            return Self::Available;
+            return Self::Available(HUAWEI_MODES);
+        }
+        match crate::galaxy_buds::has_adaptive_mode(name) {
+            Some(true) => return Self::Available(SAMSUNG_ADAPTIVE_MODES),
+            Some(false) => return Self::Available(SAMSUNG_MODES),
+            None => {}
         }
         match wireless_battery_monitor::preferences::normalized_device_name(name).as_str() {
             "huaweifreearc" | "freearc" | "huaweifreeclip" | "freeclip" | "soundcorek20i"
             | "k20i" => Self::NoModes,
             _ => Self::Unavailable,
+        }
+    }
+
+    /// The modes to offer; none for earbuds without noise control.
+    pub fn modes(self) -> NoiseModes {
+        match self {
+            Self::Available(modes) => modes,
+            Self::NoModes | Self::Unavailable => &[],
         }
     }
 }
@@ -83,13 +110,15 @@ pub fn respond(id: &str, action: &str) -> Result<(), Box<dyn std::error::Error>>
     let result = if action == Action::Disconnect {
         crate::bluetooth::disconnect_classic(address)?;
         None
-    } else if NoiseControl::for_model(&device.name) == NoiseControl::Available {
-        Some(
-            crate::huawei_earbuds::windows::noise_mode(address, &device.name, action)
-                .ok_or_else(|| io::Error::other("The earbuds did not confirm their noise mode"))?,
-        )
     } else {
-        return Err(io::Error::other("Noise control is unavailable for this model").into());
+        let mode = if crate::huawei_earbuds::windows::supports_noise(&device.name) {
+            crate::huawei_earbuds::windows::noise_mode(address, &device.name, action)
+        } else if crate::galaxy_buds::has_adaptive_mode(&device.name).is_some() {
+            crate::galaxy_buds::windows::noise_mode(address, action)
+        } else {
+            return Err(io::Error::other("Noise control is unavailable for this model").into());
+        };
+        Some(mode.ok_or_else(|| io::Error::other("The earbuds did not confirm their noise mode"))?)
     };
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())

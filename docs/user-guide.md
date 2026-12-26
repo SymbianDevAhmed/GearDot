@@ -28,7 +28,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 | **Settings, in general** | Point at the ⓘ beside a setting to see what it does. |
 | **Settings → Display settings** | Separate taskbar and slider settings for each display. |
 | **Right-click menu → Mute alerts** | Pause alerts for 1 hour or until GearDot exits, and resume them. Right-click the GearDot icon next to the clock (it may be under the ^ arrow), the taskbar indicator or the screen-edge slider. |
-| **Right-click menu → Noise control** | Change the noise mode of connected FreeBuds 6i, Pro 4 or Pro 5 without opening the window. The menu does not mark the current mode; the Earbuds page shows it. |
+| **Right-click menu → Noise control** | Change the noise mode of connected FreeBuds 6i, Pro 4 or Pro 5, or Galaxy Buds2 and later, without opening the window. The menu does not mark the current mode; the Earbuds page shows it. |
 | **Settings → Device profiles** | Taskbar and slider visibility, icon, colour, MAD R model and per-device alerts. A hidden device shows **Show device** here to bring it back. |
 | **Settings → Taskbar indicator** | Layout, size, placement, background, connection icons, one icon per device type (the lowest level shows; hover to see each device), charging animation and tray battery selection. |
 | **Settings → Screen-edge slider** | Off by default. Display, edge, size, position, accent, charging animation and hover delay. |

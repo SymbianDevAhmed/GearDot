@@ -139,12 +139,20 @@ impl Socket {
     pub(crate) fn exchange<T>(
         &self,
         query: &[u8],
+        parse: impl FnMut(&[u8]) -> Option<T>,
+    ) -> Option<T> {
+        self.write(query)
+            .then(|| self.listen(Duration::from_millis(1700), parse))
+            .flatten()
+    }
+
+    /// Reads until `parse` finds what it looks for in everything received so far.
+    pub(crate) fn listen<T>(
+        &self,
+        limit: Duration,
         mut parse: impl FnMut(&[u8]) -> Option<T>,
     ) -> Option<T> {
-        if !self.write(query) {
-            return None;
-        }
-        let deadline = Instant::now() + Duration::from_millis(1700);
+        let deadline = Instant::now() + limit;
         let mut stream = Vec::with_capacity(512);
         let mut buffer = [0u8; 512];
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {

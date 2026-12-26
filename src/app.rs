@@ -1,6 +1,6 @@
 use crate::{
     bluetooth,
-    earbud_actions::{Action, NoiseControl, NOISE_MODES},
+    earbud_actions::{Action, NoiseControl, NoiseModes},
     icon::BatteryIcon,
     runtime::{DetailsPage, Notifier},
     taskbar::{
@@ -147,30 +147,34 @@ impl MuteMenu {
 
 /// Noise modes of the connected earbuds, without opening GearDot. The menu marks none of them,
 /// because the mode can change on the phone or the earbuds at any time.
+#[derive(Default)]
 struct NoiseMenu {
-    modes: [MenuItem; 3],
-    shown: bool,
+    modes: NoiseModes,
+    items: Vec<MenuItem>,
 }
 
 impl NoiseMenu {
-    fn new() -> Self {
+    fn new(modes: NoiseModes) -> Self {
         Self {
-            modes: NOISE_MODES.map(|(_, label)| MenuItem::new(label, true, None)),
-            shown: false,
+            modes,
+            items: modes
+                .iter()
+                .map(|(_, label)| MenuItem::new(label, true, None))
+                .collect(),
         }
     }
 
     fn submenu(&self) -> Result<Submenu, tray_icon::menu::Error> {
         let submenu = Submenu::new("Noise control", true);
-        for item in &self.modes {
+        for item in &self.items {
             submenu.append(item)?;
         }
         Ok(submenu)
     }
 
     fn selection(&self, id: &MenuId) -> Option<Action> {
-        let index = self.modes.iter().position(|item| item.id() == id)?;
-        Some(NOISE_MODES[index].0)
+        let index = self.items.iter().position(|item| item.id() == id)?;
+        Some(self.modes[index].0)
     }
 }
 
@@ -290,7 +294,7 @@ impl TrayApp {
             mute_menu: MuteMenu::new(
                 TemporaryMute::load().active(unix_now(), &snapshot.monitor_session),
             ),
-            noise_menu: NoiseMenu::new(),
+            noise_menu: NoiseMenu::default(),
             alerts: std::array::from_fn(|_| AlertTracker::default()),
             detected_alerts: BTreeMap::new(),
             earbud_alerts: BTreeMap::new(),
@@ -342,7 +346,7 @@ impl TrayApp {
         menu.append(&self.details)?;
         menu.append(&self.settings_item)?;
         menu.append(&self.refresh)?;
-        if self.noise_menu.shown {
+        if !self.noise_menu.modes.is_empty() {
             menu.append(&self.noise_menu.submenu()?)?;
         }
         menu.append(&self.widget_menu.submenu()?)?;
@@ -408,26 +412,34 @@ impl TrayApp {
         }
     }
 
-    /// The one connected pair whose noise mode the menus can change.
-    fn noise_earbuds(&self) -> Option<String> {
+    /// The one connected pair whose noise mode the menus can change, and its modes.
+    fn noise_earbuds(&self) -> Option<(String, NoiseModes)> {
+        let modes = std::cell::Cell::new(NoiseControl::Unavailable.modes());
         self.snapshot
             .only_bluetooth_device(&self.settings, unix_now(), |name| {
-                NoiseControl::for_model(name) == NoiseControl::Available
+                let offered = NoiseControl::for_model(name).modes();
+                if !offered.is_empty() {
+                    modes.set(offered);
+                }
+                !offered.is_empty()
             })
+            .map(|id| (id, modes.get()))
     }
 
     /// Offers the noise modes in the menus while earbuds that have them are connected.
     fn sync_noise_menu(&mut self) {
-        let available = self.noise_earbuds().is_some();
-        crate::taskbar::NOISE_CONTROL.store(available, std::sync::atomic::Ordering::Relaxed);
+        let modes = self.noise_earbuds().map_or(&[][..], |(_, modes)| modes);
+        *crate::taskbar::NOISE_MODES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = modes;
         // Replacing a menu that is open, or was just used, would lose the choice made in it.
-        if available == self.noise_menu.shown
+        if modes == self.noise_menu.modes
             || self.menu_due.is_some()
             || crate::runtime::in_menu_mode()
         {
             return;
         }
-        self.noise_menu.shown = available;
+        self.noise_menu = NoiseMenu::new(modes);
         let fallback = self.fallback_icons.values().map(|(icon, ..)| icon);
         for icon in self.tray.iter().chain(fallback) {
             if let Ok(menu) = self.tray_menu() {
@@ -442,7 +454,7 @@ impl TrayApp {
         std::thread::spawn(move || {
             let result = earbuds
                 .ok_or_else(|| std::io::Error::other("The earbuds are no longer connected"))
-                .and_then(|id| crate::earbud_actions::request(&id, mode))
+                .and_then(|(id, _)| crate::earbud_actions::request(&id, mode))
                 .map(|_| ());
             let _ = proxy.send_event(Event::NoiseMode(result));
         });
@@ -1712,7 +1724,9 @@ mod tests {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetMenuItemCount;
 
         let refresh = MenuItem::new("Refresh now", true, None);
-        let noise = NoiseMenu::new();
+        let modes = NoiseControl::for_model("Galaxy Buds3 Pro").modes();
+        assert_eq!(modes.len(), 4);
+        let noise = NoiseMenu::new(modes);
         let build = |shown| {
             let menu = Menu::new();
             menu.append(&refresh).unwrap();
@@ -1736,8 +1750,8 @@ mod tests {
             refresh.set_enabled(!shown);
             assert_eq!(entries(&menu), if shown { 2 } else { 1 });
         }
-        for (item, (mode, _)) in noise.modes.iter().zip(NOISE_MODES) {
-            assert_eq!(noise.selection(item.id()), Some(mode));
+        for (item, (mode, _)) in noise.items.iter().zip(modes) {
+            assert_eq!(noise.selection(item.id()), Some(*mode));
         }
         assert_eq!(noise.selection(refresh.id()), None);
     }

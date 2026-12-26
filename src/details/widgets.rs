@@ -640,16 +640,28 @@ pub(super) fn noise_mode_button(
         ],
         Stroke::new(1.8_f32, glyph),
     );
+    let dots = |indices: std::ops::Range<u8>| {
+        for dot in indices {
+            let angle = f32::from(dot) * std::f32::consts::TAU / 14.0;
+            painter.circle_filled(
+                center + Vec2::new(angle.cos(), angle.sin()) * ring,
+                0.8,
+                glyph,
+            );
+        }
+    };
     match mode {
-        EarbudAction::Transparency => {
-            for dot in 0..14 {
-                let angle = dot as f32 * std::f32::consts::TAU / 14.0;
-                painter.circle_filled(
-                    center + Vec2::new(angle.cos(), angle.sin()) * ring,
-                    0.8,
-                    glyph,
-                );
-            }
+        EarbudAction::Transparency => dots(0..14),
+        // Half open, half closed: the earbuds choose between the two.
+        EarbudAction::Adaptive => {
+            dots(1..7);
+            let arc = (0..=16)
+                .map(|step| {
+                    let angle = std::f32::consts::PI * (1.0 + step as f32 / 16.0);
+                    center + Vec2::new(angle.cos(), angle.sin()) * ring
+                })
+                .collect();
+            painter.line(arc, Stroke::new(1.4_f32, glyph));
         }
         _ => {
             painter.circle_stroke(center, ring, Stroke::new(1.4_f32, glyph));
@@ -1142,11 +1154,12 @@ mod tests {
 
     #[test]
     fn the_selected_noise_mode_is_reported_and_another_can_be_clicked() {
-        use crate::earbud_actions::NOISE_MODES;
+        let modes = NoiseControl::for_model("Galaxy Buds3 Pro").modes();
         let clicked = std::rc::Rc::new(std::cell::Cell::new(None));
         let seen = clicked.clone();
         let mut harness = Harness::new_ui(move |ui| {
-            for (mode, label) in NOISE_MODES {
+            for (mode, label) in modes {
+                let mode = *mode;
                 let selected = mode == EarbudAction::Transparency;
                 let palette = Palette::for_theme(false);
                 if noise_mode_button(ui, palette, mode, label, selected).clicked() {
@@ -1155,9 +1168,9 @@ mod tests {
             }
         });
         harness.run();
-        for (mode, label) in NOISE_MODES {
+        for (mode, label) in modes {
             let on = harness.get_by_label(label).toggled() == Some(egui::accesskit::Toggled::True);
-            assert_eq!(on, mode == EarbudAction::Transparency, "{label}");
+            assert_eq!(on, *mode == EarbudAction::Transparency, "{label}");
         }
         harness.get_by_label("Off").click();
         harness.run();

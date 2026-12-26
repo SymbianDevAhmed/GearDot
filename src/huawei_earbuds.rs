@@ -8,7 +8,7 @@ pub struct Report {
     pub parts: EarbudBatteries,
 }
 
-fn crc(bytes: &[u8]) -> u16 {
+pub(crate) fn crc(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0u16, |mut crc, byte| {
         crc ^= u16::from(*byte) << 8;
         for _ in 0..8 {
@@ -150,7 +150,7 @@ pub mod windows {
             Action::Transparency => Some((2, 0xff)),
             Action::NoiseCancelling => Some((1, 0xff)),
             Action::ReadNoise => None,
-            Action::Disconnect => return None,
+            Action::Adaptive | Action::Disconnect => return None,
         };
         let read = |socket: &Socket, expected| {
             socket.exchange(query, |stream| {

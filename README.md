@@ -65,7 +65,7 @@ If a device is missing, connect it and choose **My device isn't listed…** in D
 
 GearDot reads compatible mice, keyboards, headsets, earbuds and controllers over USB, wireless receivers or Bluetooth. Battery readings depend on the model and connection. A reading prefixed with `~` is an estimate based on device data.
 
-**Experimental earbud noise controls** are available for Huawei FreeBuds 6i, Pro 4 and Pro 5. The Pro 4 and Pro 5 implementations still need direct verification on Windows.
+**Experimental earbud noise controls** are available for Huawei FreeBuds 6i, Pro 4 and Pro 5, and for Samsung Galaxy Buds2, Buds2 Pro, Buds FE, Buds3, Buds3 FE, Buds3 Pro, Buds4 and Buds4 Pro. Only FreeBuds 6i has been tried with GearDot so far; the others still need direct verification on Windows.
 
 - [Device compatibility](docs/device-support.md)
 - [Device registry](docs/device-registry.md): every catalogued USB ID with its verification status

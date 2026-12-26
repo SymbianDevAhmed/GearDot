@@ -1,5 +1,6 @@
 //! A compact native Windows taskbar indicator. No Explorer injection or hooks.
 use crate::{
+    earbud_actions::NoiseModes,
     icon::{charging_bolt, taskbar_charge_ink, DeviceGlyph},
     taskbar_anchor::{
         taskbar_fit, taskbar_hit_pixel, taskbar_slot_origin, TaskbarAnchor, TaskbarFit,
@@ -13,14 +14,17 @@ use std::{
     mem::{size_of, zeroed},
     ptr::{null, null_mut},
     rc::Rc,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 
 /// Whether alerts are paused from a tray or widget menu; enables "Resume alerts".
 pub static ALERTS_PAUSED: AtomicBool = AtomicBool::new(false);
-/// True while earbuds with noise modes are connected, so the menus offer the modes.
-pub static NOISE_CONTROL: AtomicBool = AtomicBool::new(false);
+/// The noise modes the menus offer: those of the connected earbuds.
+pub static NOISE_MODES: Mutex<NoiseModes> = Mutex::new(&[]);
 
 /// A temporary mute chosen from a right-click menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +33,6 @@ pub enum MuteChoice {
     Session,
     Resume,
 }
-use crate::earbud_actions::NOISE_MODES;
 use windows_sys::Win32::{
     Foundation::{
         GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -963,10 +966,13 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
     AppendMenuW(menu, MF_STRING, 1, wide("Devices").as_ptr());
     AppendMenuW(menu, MF_STRING, 4, wide("Settings").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, wide("Refresh now").as_ptr());
-    if NOISE_CONTROL.load(Ordering::Relaxed) {
+    let noise_modes = *NOISE_MODES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !noise_modes.is_empty() {
         let noise = CreatePopupMenu();
         if !noise.is_null() {
-            for (index, (_, label)) in NOISE_MODES.into_iter().enumerate() {
+            for (index, (_, label)) in noise_modes.iter().enumerate() {
                 AppendMenuW(noise, MF_STRING, 30 + index, wide(label).as_ptr());
             }
             if AppendMenuW(
@@ -1061,7 +1067,9 @@ unsafe fn context_menu(hwnd: HWND, edge: bool, options: WidgetOptions) -> Option
         20 => Some(WidgetEvent::Mute(MuteChoice::Hour)),
         21 => Some(WidgetEvent::Mute(MuteChoice::Session)),
         22 => Some(WidgetEvent::Mute(MuteChoice::Resume)),
-        30..=32 => Some(WidgetEvent::Noise(NOISE_MODES[(chosen - 30) as usize].0)),
+        30..=39 => noise_modes
+            .get((chosen - 30) as usize)
+            .map(|(mode, _)| WidgetEvent::Noise(*mode)),
         _ => None,
     }
 }

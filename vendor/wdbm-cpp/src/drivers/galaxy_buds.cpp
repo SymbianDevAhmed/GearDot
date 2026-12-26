@@ -122,6 +122,29 @@ bool ReadStatus(ULONGLONG addr, const GUID& service, bool legacy, GalaxyBuds::St
     return found;
 }
 
+// GearDot: the earbuds take one connection at a time, and GearDot.exe opens one of its own to read or
+// set their noise mode. Both wait for this mutex, up to 3 seconds (see src/bt_serial.rs).
+class Turn {
+public:
+    explicit Turn(ULONGLONG addr) {
+        wchar_t name[48];
+        swprintf(name, 48, L"Local\\GearDot.Earbuds.%012llx", addr);
+        mutex_ = CreateMutexW(nullptr, FALSE, name);
+        DWORD wait = mutex_ ? WaitForSingleObject(mutex_, 3000) : WAIT_FAILED;
+        held_ = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+    }
+    ~Turn() {
+        if (held_) ReleaseMutex(mutex_);
+        if (mutex_) CloseHandle(mutex_);
+    }
+    Turn(const Turn&) = delete;
+    Turn& operator=(const Turn&) = delete;
+
+private:
+    HANDLE mutex_ = nullptr;
+    bool held_ = false;
+};
+
 std::wstring Pct(int v) { return v >= 0 ? std::to_wstring(v) + L"%" : L"-"; }
 
 }  // namespace
@@ -131,6 +154,7 @@ void PollGalaxyBuds(PollContext& ctx) {
     if (list.empty() || !StartWinsock()) return;
     for (const Buds& b : list) {
         GalaxyBuds::Status st;
+        Turn turn(b.addr);
         bool ok = ReadStatus(b.addr, kSppNew, false, st) || ReadStatus(b.addr, kSppStandard, false, st) ||
                   ReadStatus(b.addr, kSppLegacy, true, st);
         if (!ok) continue;

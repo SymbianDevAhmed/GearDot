@@ -1,6 +1,5 @@
 //! Earbuds page and earbud noise-control actions.
 use super::*;
-use crate::earbud_actions::NOISE_MODES;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// How often the open page asks for the mode, which the phone or a touch on the earbuds can change.
@@ -238,7 +237,8 @@ impl DetailsCard {
                                     },
                                 );
                             });
-                            if card.noise_control == NoiseControl::Available {
+                            let modes = card.noise_control.modes();
+                            if !modes.is_empty() {
                                 egui::CollapsingHeader::new("Noise control")
                                     .default_open(true)
                                     .show(ui, |ui| {
@@ -251,23 +251,27 @@ impl DetailsCard {
                                             .and_then(|mode| mode.current);
                                         let available = self.earbud_request.is_none();
                                         ui.add_enabled_ui(available, |ui| {
-                                            ui.columns(3, |columns| {
-                                                for (column, (value, label)) in
-                                                    columns.iter_mut().zip(NOISE_MODES)
-                                                {
-                                                    if noise_mode_button(
-                                                        column,
-                                                        palette,
-                                                        value,
-                                                        label,
-                                                        mode == Some(value),
-                                                    )
-                                                    .clicked()
+                                            // Four modes in one row would cut their names.
+                                            let per_row = if modes.len() == 4 { 2 } else { 3 };
+                                            for row in modes.chunks(per_row) {
+                                                ui.columns(per_row, |columns| {
+                                                    for (column, (value, label)) in
+                                                        columns.iter_mut().zip(row)
                                                     {
-                                                        self.start_earbud_action(&id, value);
+                                                        if noise_mode_button(
+                                                            column,
+                                                            palette,
+                                                            *value,
+                                                            label,
+                                                            mode == Some(*value),
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            self.start_earbud_action(&id, *value);
+                                                        }
                                                     }
-                                                }
-                                            });
+                                                });
+                                            }
                                         });
                                         if mode.is_none() && available {
                                             ui.label(

@@ -6,6 +6,7 @@
 
 - The low battery alert for earbuds names the side that is low, such as "right earbud 15%", and each side has its own alert. There is also an alert when the charging case is low.
 - **Noise control** in the right-click menu of the GearDot icon and the taskbar indicator changes the mode of FreeBuds 6i, Pro 4 and Pro 5 without opening the window. It appears while one such pair is connected.
+- **Noise control** for Samsung Galaxy Buds2, Buds2 Pro, Buds FE, Buds3, Buds3 FE, Buds3 Pro, Buds4 and Buds4 Pro, on the Earbuds page and in the right-click menu: Off, Ambient sound and Noise canceling, plus Adaptive on Buds3 Pro, Buds4 and Buds4 Pro. Not yet tried on real earbuds with GearDot.
 - **My device isn't listed…** in Devices opens a report with the names and model IDs of your connected USB devices, so support for a missing device can be added. Bluetooth devices and serial numbers are left out.
 
 - **Read Logitech G435 battery** in Settings → Device profiles, for the older G435 receiver (`046D:0ACB`). It is off by default and appears only when that receiver is connected. Each read pauses the headset's sound and microphone for a second or two, so GearDot reads it at most every 15 minutes and only while no sound is playing. The level is an estimate from the battery voltage. Not yet tried on a real headset with GearDot.
