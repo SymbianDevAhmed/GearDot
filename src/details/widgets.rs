@@ -1031,7 +1031,7 @@ pub(super) fn draw_device_card(
                                             if ui
                                                 .button("Send report…")
                                                 .on_hover_text(
-                                                    "Opens a filled-in report in your browser. Nothing is sent until you submit it.",
+                                                    "Shows this device's report, for you to check before you send it.",
                                                 )
                                                 .clicked()
                                             {

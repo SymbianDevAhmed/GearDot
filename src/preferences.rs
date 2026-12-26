@@ -1510,7 +1510,7 @@ impl LiveSnapshot {
         })
     }
 
-    fn bluetooth_devices(&self, now: u64) -> impl Iterator<Item = &BluetoothReading> {
+    pub(crate) fn bluetooth_devices(&self, now: u64) -> impl Iterator<Item = &BluetoothReading> {
         self.bluetooth
             .iter()
             .enumerate()

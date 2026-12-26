@@ -335,8 +335,7 @@ impl DetailsCard {
                     self.messages[self.page as usize] = match result {
                         Ok(found) => {
                             let report = diagnostics::unlisted_report(snapshot, now, &found);
-                            let url = diagnostics::unlisted_report_url(&report);
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            self.report_dialog = Some(diagnostics::ReportDraft::unlisted(report));
                             None
                         }
                         Err(error) => Some((false, format!("Could not list devices: {error}"))),
@@ -356,8 +355,8 @@ impl DetailsCard {
                     egui::Button::new("My device isn't listed…"),
                 )
                 .on_hover_text(
-                    "Connect the device first. Opens a report in your browser with the names and \
-                     model IDs of your USB devices. Nothing is sent until you submit it.",
+                    "Connect the device first. Shows a report with the names of your connected \
+                     USB and Bluetooth devices, for you to check before you send it.",
                 )
                 .clicked()
             {
@@ -664,11 +663,12 @@ impl DetailsCard {
                     id,
                 )
                 .unwrap_or_default();
-                let url = wireless_battery_monitor::diagnostics::device_report_url(
-                    card.connection,
-                    &report,
+                self.report_dialog = Some(
+                    wireless_battery_monitor::diagnostics::ReportDraft::for_device(
+                        card.connection,
+                        report,
+                    ),
                 );
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
             Some(CardAction::Link) => {
                 let candidates = snapshot

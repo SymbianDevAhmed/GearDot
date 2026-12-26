@@ -229,8 +229,19 @@ fn write_device_rows(
     count
 }
 
+/// "Ahmed's Buds3 Pro" without its owner.
+fn without_owner(name: &str) -> &str {
+    ["'s ", "’s "]
+        .into_iter()
+        .filter_map(|owner| name.split_once(owner))
+        .map(|(_, device)| device.trim())
+        .find(|device| !device.is_empty())
+        .unwrap_or(name)
+}
+
 fn report_name(name: &str) -> String {
     let name = single_line(name);
+    let name = without_owner(&name);
     let mut words = Vec::new();
     for word in name.split_whitespace() {
         let word_without_punctuation = word.trim_matches(|c: char| {
@@ -298,49 +309,114 @@ pub struct ReportForm {
     pub report: &'static str,
 }
 
-/// Reports go to a GitHub issue until a form is set here.
-pub const REPORT_FORM: Option<ReportForm> = None;
+/// Without a form here, reports go to a GitHub issue only.
+pub const REPORT_FORM: Option<ReportForm> = Some(ReportForm {
+    url: "https://docs.google.com/forms/d/e/1FAIpQLSdIEZWjJ_rYy5hBWz_jQ4XjDXOyW87xjW5zNgtkze037EfXrw/viewform",
+    device: "entry.1055807407",
+    problem: "entry.16152339",
+    connection: "entry.632870650",
+    version: "entry.209812635",
+    report: "entry.1632609521",
+});
 
 /// Must match the answer in the report form and in `.github/ISSUE_TEMPLATE/device-report.yml`.
 const NOT_SHOWN: &str = "Device not shown";
 
-/// Address of a filled-in report about one device card. Nothing is sent until the person submits
-/// the page that opens. The name comes from the scrubbed report, never from a private alias.
-pub fn device_report_url(connection: Connection, report: &str) -> String {
-    let name = report
-        .lines()
-        .find_map(|line| line.strip_prefix("- ")?.split(" | ").next())
-        .unwrap_or_default();
-    let connection = match connection {
-        Connection::Dongle => Some("2.4 GHz receiver (dongle)"),
-        Connection::Usb | Connection::Wired => Some("USB cable"),
-        Connection::Bluetooth => Some("Bluetooth"),
-        Connection::Wireless | Connection::Unknown => None,
-    };
-    report_url(REPORT_FORM, Some(name), None, connection, report)
+/// What a person can report. Must match the answers in the report form.
+pub const PROBLEMS: [&str; 7] = [
+    NOT_SHOWN,
+    "Device shown twice",
+    "Wrong name",
+    "Wrong battery level",
+    "No battery level",
+    "Everything works",
+    "Something else",
+];
+
+/// A report the person can check and change before a page opens with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReportDraft {
+    pub device: String,
+    pub problem: Option<&'static str>,
+    pub data: String,
+    connection: Option<&'static str>,
+    /// The detected name, when GearDot shows the device.
+    shown_name: Option<String>,
 }
 
-/// Address of a report about a device GearDot does not show. The person names the device.
-pub fn unlisted_report_url(report: &str) -> String {
-    report_url(REPORT_FORM, None, Some(NOT_SHOWN), None, report)
+impl ReportDraft {
+    /// A report about one device card. The name comes from the scrubbed report, never from a
+    /// private alias.
+    pub fn for_device(connection: Connection, data: String) -> Self {
+        let name = data
+            .lines()
+            .find_map(|line| line.strip_prefix("- ")?.split(" | ").next())
+            .unwrap_or_default()
+            .to_owned();
+        Self {
+            device: name.clone(),
+            problem: None,
+            data,
+            connection: match connection {
+                Connection::Dongle => Some("2.4 GHz receiver (dongle)"),
+                Connection::Usb | Connection::Wired => Some("USB cable"),
+                Connection::Bluetooth => Some("Bluetooth"),
+                Connection::Wireless | Connection::Unknown => None,
+            },
+            shown_name: Some(name).filter(|name| !name.is_empty()),
+        }
+    }
+
+    /// A report about a device GearDot does not show. The person names the device.
+    pub fn unlisted(data: String) -> Self {
+        Self {
+            problem: Some(NOT_SHOWN),
+            data,
+            ..Default::default()
+        }
+    }
+
+    /// Address of the filled-in report form, once there is one.
+    pub fn form_url(&self) -> Option<String> {
+        REPORT_FORM.map(|form| self.url(Some(form)))
+    }
+
+    /// Address of the filled-in GitHub issue.
+    pub fn github_url(&self) -> String {
+        self.url(None)
+    }
+
+    fn device(&self) -> Option<&str> {
+        Some(self.device.trim()).filter(|name| !name.is_empty())
+    }
+
+    /// The whole report, to paste into a message.
+    pub fn text(&self) -> String {
+        let mut text = String::new();
+        for (label, value) in [("Device", self.device()), ("Problem", self.problem)] {
+            if let Some(value) = value {
+                text.push_str(&format!("{label}: {value}\n"));
+            }
+        }
+        text + &self.data
+    }
+
+    fn url(&self, form: Option<ReportForm>) -> String {
+        report_url(form, self)
+    }
 }
 
-fn report_url(
-    form: Option<ReportForm>,
-    device: Option<&str>,
-    problem: Option<&str>,
-    connection: Option<&str>,
-    report: &str,
-) -> String {
+fn report_url(form: Option<ReportForm>, draft: &ReportDraft) -> String {
     let version = Some(env!("CARGO_PKG_VERSION"));
+    let device = draft.device();
     let title = device.map(|name| format!("Device: {name}"));
     let (mut url, fields, report_field) = match form {
         Some(form) => (
             format!("{}?usp=pp_url", form.url),
             vec![
                 (form.device, device),
-                (form.problem, problem),
-                (form.connection, connection),
+                (form.problem, draft.problem),
+                (form.connection, draft.connection),
                 (form.version, version),
             ],
             form.report,
@@ -351,9 +427,17 @@ fn report_url(
             vec![
                 ("title", title.as_deref()),
                 ("model", device),
-                ("result", problem),
-                ("connection", connection),
-                ("shown-name", device),
+                // GitHub's own list words the other answers differently.
+                (
+                    "result",
+                    draft.problem.filter(|problem| *problem == NOT_SHOWN),
+                ),
+                (
+                    "notes",
+                    draft.problem.filter(|problem| *problem != NOT_SHOWN),
+                ),
+                ("connection", draft.connection),
+                ("shown-name", draft.shown_name.as_deref()),
                 ("version", version),
             ],
             "diagnostics",
@@ -366,7 +450,7 @@ fn report_url(
     }
     url.push_str(&format!("&{report_field}="));
     let room = MAX_REPORT_URL.saturating_sub(url.len());
-    let encoded = percent_encode(report);
+    let encoded = percent_encode(&draft.data);
     if encoded.len() <= room {
         url.push_str(&encoded);
         return url;
@@ -375,7 +459,7 @@ fn report_url(
     let note = percent_encode("[shortened]");
     let room = room.saturating_sub(note.len());
     let mut used = 0;
-    for line in report.split_inclusive('\n') {
+    for line in draft.data.split_inclusive('\n') {
         let line = percent_encode(line);
         used += line.len();
         if used > room {
@@ -396,7 +480,8 @@ pub struct UsbDevice {
     pub usages: Vec<(u16, u16)>,
 }
 
-/// Lists connected USB devices by model name and ID, those GearDot does not show first.
+/// Lists connected USB devices by model name and ID, those GearDot does not show first, and the
+/// Bluetooth devices Windows reports as connected.
 pub fn unlisted_report(snapshot: &LiveSnapshot, now: u64, devices: &[UsbDevice]) -> String {
     use std::fmt::Write as _;
     let shown = |device: &UsbDevice| {
@@ -408,26 +493,41 @@ pub fn unlisted_report(snapshot: &LiveSnapshot, now: u64, devices: &[UsbDevice])
             .into_iter()
             .any(|input| input.usb_ids == Some(device.ids))
     };
-    let mut report = format!("GearDot {} · USB devices\n", env!("CARGO_PKG_VERSION"));
+    let mut report = format!(
+        "GearDot {} · Connected devices\n",
+        env!("CARGO_PKG_VERSION")
+    );
     if devices.is_empty() {
         report.push_str("No USB devices found.\n");
     }
     let (listed, missing): (Vec<_>, Vec<_>) = devices.iter().partition(|device| shown(device));
-    for (devices, suffix) in [(missing, ""), (listed, " shown")] {
-        for device in devices {
-            let (vid, pid) = device.ids;
-            let name = device
-                .name
-                .as_deref()
-                .map_or_else(|| "(no name)".into(), report_name);
-            let _ = write!(report, "- {vid:04X}:{pid:04X} {name}");
-            for (page, usage) in &device.usages {
-                let _ = write!(report, " {page:04X}/{usage:04X}");
-            }
-            let _ = writeln!(report, "{suffix}");
+    for device in missing {
+        report.push_str(&usb_row(device, ""));
+    }
+    for reading in snapshot.bluetooth_devices(now) {
+        let _ = write!(report, "- Bluetooth {}", report_name(&reading.name));
+        if let Some(level) = reading.percent {
+            let _ = write!(report, " {level}%");
         }
+        report.push('\n');
+    }
+    for device in listed {
+        report.push_str(&usb_row(device, " shown"));
     }
     report
+}
+
+fn usb_row(device: &UsbDevice, suffix: &str) -> String {
+    let (vid, pid) = device.ids;
+    let name = device
+        .name
+        .as_deref()
+        .map_or_else(|| "(no name)".into(), report_name);
+    let mut row = format!("- {vid:04X}:{pid:04X} {name}");
+    for (page, usage) in &device.usages {
+        row.push_str(&format!(" {page:04X}/{usage:04X}"));
+    }
+    row + suffix + "\n"
 }
 
 fn percent_encode(value: &str) -> String {
@@ -456,45 +556,115 @@ mod tests {
     };
 
     #[test]
-    fn device_report_link_fills_the_github_form() {
+    fn device_report_fills_the_github_form() {
         let report = "GearDot · Device diagnostics\n- VXE MAD R | Dongle | 95%\n";
-        let url = report_url(
-            None,
-            Some("VXE MAD R"),
-            None,
-            Some("2.4 GHz receiver (dongle)"),
-            report,
-        );
+        let draft = ReportDraft::for_device(Connection::Dongle, report.into());
+        assert_eq!(draft.device, "VXE MAD R");
+        let url = draft.github_url();
         assert!(url.starts_with(
             "https://github.com/SymbianDevAhmed/GearDot/issues/new?template=device-report.yml&"
         ));
-        assert!(url.contains("&model=VXE%20MAD%20R"));
+        assert!(url.contains("&title=Device%3A%20VXE%20MAD%20R&model=VXE%20MAD%20R"));
         assert!(url.contains("&connection=2.4%20GHz%20receiver%20%28dongle%29"));
         assert!(url.contains("-%20VXE%20MAD%20R%20%7C%20Dongle%20%7C%2095%25"));
         assert!(url.contains(&format!("&version={}", env!("CARGO_PKG_VERSION"))));
-        assert!(device_report_url(Connection::Dongle, report).contains("VXE%20MAD%20R"));
-        assert!(!device_report_url(Connection::Unknown, "").contains("GHz"));
+        assert!(!url.contains("&result="));
+        let unknown = ReportDraft::for_device(Connection::Unknown, String::new());
+        assert!(!unknown.github_url().contains("GHz"));
         assert_eq!(percent_encode("é&"), "%C3%A9%26");
     }
 
     #[test]
+    fn a_corrected_name_keeps_the_name_geardot_shows() {
+        let report = "GearDot\n- USB Receiver | Dongle | 95%\n";
+        let mut draft = ReportDraft::for_device(Connection::Dongle, report.into());
+        draft.device = " Redragon M914 ".into();
+        let url = draft.github_url();
+        assert!(url.contains("&model=Redragon%20M914&"));
+        assert!(url.contains("&shown-name=USB%20Receiver&"));
+    }
+
+    #[test]
+    fn a_problem_github_has_no_answer_for_goes_in_the_notes() {
+        let mut draft = ReportDraft::unlisted("- 047F:C05F RIG\n".into());
+        assert!(draft.github_url().contains("&result=Device%20not%20shown"));
+        assert!(!draft.github_url().contains("&notes="));
+        draft.problem = Some("Device shown twice");
+        assert!(draft.github_url().contains("&notes=Device%20shown%20twice"));
+        assert!(!draft.github_url().contains("&result="));
+    }
+
+    #[test]
     fn report_form_link_needs_no_github_account() {
-        let url = report_url(Some(FORM), None, Some(NOT_SHOWN), None, "- 047F:C05F RIG\n");
+        let mut draft = ReportDraft::unlisted("- 047F:C05F RIG\n".into());
+        draft.device = "RIG WX1".into();
         assert_eq!(
-            url,
+            draft.url(Some(FORM)),
             format!(
                 "https://docs.google.com/forms/d/e/example/viewform?usp=pp_url\
-                 &entry.2=Device%20not%20shown&entry.4={}&entry.5=-%20047F%3AC05F%20RIG%0A",
+                 &entry.1=RIG%20WX1&entry.2=Device%20not%20shown&entry.4={}\
+                 &entry.5=-%20047F%3AC05F%20RIG%0A",
                 env!("CARGO_PKG_VERSION")
             )
         );
+        assert_eq!(draft.form_url().is_some(), REPORT_FORM.is_some());
+    }
+
+    #[test]
+    fn a_copied_report_names_the_device_and_the_problem() {
+        let mut draft = ReportDraft::unlisted("- 047F:C05F RIG\n".into());
+        assert_eq!(draft.text(), "Problem: Device not shown\n- 047F:C05F RIG\n");
+        draft.device = "RIG WX1".into();
+        assert_eq!(
+            draft.text(),
+            "Device: RIG WX1\nProblem: Device not shown\n- 047F:C05F RIG\n"
+        );
+    }
+
+    #[test]
+    fn the_owner_of_a_device_is_not_named() {
+        assert_eq!(report_name("Ahmed's Buds3 Pro"), "Buds3 Pro");
+        assert_eq!(report_name("Sam Lee’s AirPods Pro"), "AirPods Pro");
+        assert_eq!(report_name("Sam's"), "Sam's");
+        assert_eq!(report_name("Galaxy Buds2 Pro"), "Galaxy Buds2 Pro");
+    }
+
+    #[test]
+    fn unlisted_report_includes_connected_bluetooth_devices() {
+        use crate::preferences::BluetoothReading;
+        let reading = |name: &str, percent| BluetoothReading {
+            container: None,
+            id: format!("private-{name}"),
+            name: name.into(),
+            percent,
+            kind: None,
+        };
+        let snapshot = LiveSnapshot {
+            bluetooth_checked_at: 100,
+            bluetooth: vec![
+                reading("Ahmed's Buds3 Pro 01:23:45:67:89:AB", Some(80)),
+                reading("BT5.0 KB", None),
+            ],
+            ..Default::default()
+        };
+        let report = unlisted_report(&snapshot, 105, &[]);
+        let lines: Vec<_> = report.lines().skip(1).collect();
+        assert_eq!(
+            lines,
+            [
+                "No USB devices found.",
+                "- Bluetooth Buds3 Pro [redacted] 80%",
+                "- Bluetooth BT5.0 KB",
+            ]
+        );
+        assert!(!unlisted_report(&snapshot, 500, &[]).contains("KB"));
     }
 
     #[test]
     fn long_reports_keep_whole_lines_within_the_address_limit() {
         let report = "- 1234:5678 Some receiver · 0001/0006\n".repeat(80);
         for form in [None, Some(FORM)] {
-            let url = report_url(form, None, Some(NOT_SHOWN), None, &report);
+            let url = ReportDraft::unlisted(report.clone()).url(form);
             assert!(url.len() <= MAX_REPORT_URL);
             assert!(url.ends_with("0006%0A%5Bshortened%5D"));
         }

@@ -29,6 +29,7 @@ mod diagnostics;
 mod displays;
 mod earbuds;
 mod overview;
+mod report;
 mod settings;
 mod widgets;
 
@@ -120,6 +121,7 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         rename_device: None,
         link_dialog: None,
         history_dialog: None,
+        report_dialog: None,
         update_request: None,
         unlisted_request: None,
         update_state: UpdateState::load(),
@@ -169,6 +171,7 @@ struct DetailsCard {
     rename_device: Option<(ProfileKey, String)>,
     link_dialog: LinkDialog,
     history_dialog: Option<(String, Vec<crate::history::Sample>)>,
+    report_dialog: Option<wireless_battery_monitor::diagnostics::ReportDraft>,
     original: Settings,
     settings: Settings,
     messages: [Feedback; Page::About as usize + 1],
@@ -572,6 +575,7 @@ impl eframe::App for DetailsCard {
             && self.rename_device.is_none()
             && self.link_dialog.is_none()
             && self.history_dialog.is_none()
+            && self.report_dialog.is_none()
             && !self.confirm_defaults
             && ctx.input(|input| input.key_pressed(egui::Key::Escape))
         {
@@ -796,6 +800,7 @@ impl eframe::App for DetailsCard {
         self.show_rename_device(ctx);
         self.show_link_dialog(ctx);
         self.show_history_dialog(ctx);
+        self.show_report_dialog(ctx);
         self.confirm_restore_defaults(ctx);
         // Settings save as soon as they change; a slider saves once it is released.
         if self.settings != self.original

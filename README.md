@@ -69,7 +69,7 @@ GearDot reads compatible mice, keyboards, headsets, earbuds and controllers over
 
 - [Device compatibility](docs/device-support.md)
 - [Device registry](docs/device-registry.md): every catalogued USB ID with its verification status
-- [Report a device](../../issues/new?template=device-report.yml)
+- Report a device: [with the form](https://docs.google.com/forms/d/e/1FAIpQLSdIEZWjJ_rYy5hBWz_jQ4XjDXOyW87xjW5zNgtkze037EfXrw/viewform) (no GitHub account needed) or [on GitHub](../../issues/new?template=device-report.yml)
 - [Earbud battery and control support](docs/earbud-support.md)
 - [Device reference audit](docs/device-reference-audit.md)
 
