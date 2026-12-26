@@ -1220,6 +1220,53 @@ mod tests {
     }
 
     #[test]
+    fn a_bluetooth_mouse_with_two_names_is_one_card() {
+        use wireless_battery_monitor::preferences::{BluetoothReading, LiveSnapshot};
+        // Issue 20: Windows lists the mouse as "LIFT"; both readers use the mouse's own name.
+        let cards = |via: &str, container: Option<&str>| {
+            let own_name = || Reading {
+                key: "logi:b031:255".into(),
+                via: via.into(),
+                container: container.map(Into::into),
+                vid: 0x046d,
+                pid: 0xb031,
+                percent: 50,
+                ..reading("Logitech LIFT VERTICAL ERGONOMIC MOUSE")
+            };
+            let mut input_peripherals = Vec::new();
+            merge(&mut input_peripherals, vec![own_name()], "batteryhub-");
+            merge(&mut input_peripherals, vec![own_name()], "wdbm-");
+            let snapshot = LiveSnapshot {
+                bluetooth_checked_at: 1,
+                inputs_checked_at: 1,
+                bluetooth: vec![BluetoothReading {
+                    id: "bt-lift".into(),
+                    name: "LIFT".into(),
+                    percent: Some(50),
+                    kind: None,
+                    container: Some("lift".into()),
+                }],
+                input_peripherals,
+                ..Default::default()
+            };
+            let mut names: Vec<_> = snapshot
+                .connected_bluetooth(1)
+                .map(|r| format!("{} (Windows)", r.name))
+                .collect();
+            names.extend(
+                snapshot
+                    .preferred_inputs(1)
+                    .map(|d| format!("{} ({:?})", d.name, d.connection())),
+            );
+            names
+        };
+        let one = ["Logitech LIFT VERTICAL ERGONOMIC MOUSE (Bluetooth)"];
+        assert_eq!(cards("Bluetooth", Some("lift")), one);
+        // Fails for now: this is what the readers really send.
+        assert_eq!(cards("USB / Bluetooth", None), one);
+    }
+
+    #[test]
     fn separate_devices_with_one_usb_id_all_stay_listed() {
         // Two receivers of the same model: a reading cannot be assigned, but both are shown.
         let mut first = reading("2.4G Wireless Receiver")
