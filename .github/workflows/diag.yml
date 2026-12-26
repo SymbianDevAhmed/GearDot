@@ -18,15 +18,6 @@ jobs:
           gh run download 51960043055 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
           Expand-Archive "$env:RUNNER_TEMP/build/GearDot-Portable.zip" "$env:RUNNER_TEMP/window"
           Get-ChildItem "$env:RUNNER_TEMP/window/*.exe" | ForEach-Object { "HASH $((Get-FileHash $_).Hash.ToLower()) $($_.Name)" }
-      - name: Scan it with Microsoft Defender
-        run: |
-          $defender = (Get-ChildItem "$env:ProgramData/Microsoft/Windows Defender/Platform/*/MpCmdRun.exe", "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1).FullName
-          "SCAN tool $defender"
-          & $defender -SignatureUpdate | ForEach-Object { "SCAN $_" }
-          & $defender -Scan -ScanType 3 -File "$env:RUNNER_TEMP\window" -DisableRemediation | ForEach-Object { "SCAN $_" }
-          "SCAN exit $LASTEXITCODE"
-          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Out-String | ForEach-Object { $_ -split "`n" } | Where-Object { $_.Trim() } | ForEach-Object { "SCAN $_" }
-          exit 0
       - name: Open the window with a software renderer
         timeout-minutes: 5
         env:
@@ -49,7 +40,6 @@ jobs:
           $first = Start-Process "$folder/GearDot.exe" -PassThru
           Start-Sleep 25
           Get-Process GearDot | ForEach-Object { "WINDOW $($_.Id) '$($_.MainWindowTitle)' responding=$($_.Responding)" }
-          Save-Screen devices
           # Show made-up Galaxy Buds3 Pro on the Earbuds page, to see their noise modes.
           Add-Type 'using System; using System.Runtime.InteropServices; public struct R { public int L, T, Rt, B; } public static class U { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); }'
           $window = Get-Process GearDot | Where-Object MainWindowTitle | Select-Object -First 1
@@ -65,7 +55,13 @@ jobs:
               $json | ConvertTo-Json -Depth 20 | Set-Content $live
             } catch { "BUDS $_" }
           }
+          # Keep the monitor from replacing the made-up reading.
+          Add-Type -Name N -Namespace S -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'
+          $first.Refresh()
+          "SUSPEND $([S.N]::NtSuspendProcess($first.Handle))"
+          Get-Content $live | ForEach-Object { "BEFORE $_" }
           Write-Buds
+          Get-Content $live | ForEach-Object { "AFTER $_" }
           [void][U]::SetCursorPos($r.L + 40, $r.T + 127)
           Start-Sleep -Milliseconds 300
           [U]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
