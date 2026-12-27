@@ -243,6 +243,12 @@ jobs:
             echo
             cat section.md
           } > release-notes.md
+          # A tag left from an earlier release would keep pointing at the old source.
+          tagged=$(gh api "repos/$GH_REPO/git/matching-refs/tags/geardot-$VERSION" --jq ".[] | select(.ref == \"refs/tags/geardot-$VERSION\") | .object.sha")
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "The tag geardot-$VERSION belongs to $tagged. Delete it, then run this job again." >&2
+            exit 1
+          fi
           cd dist
           sha256sum -c SHA256SUMS.txt
           gh release create "geardot-$VERSION" diagnostic.exe GearDot-Portable.zip GearDot-Setup-x64.exe GearDot-Setup-x64.msi GearDot-Source.zip headsetcontrol-4.3.0.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --title "GearDot v$VERSION" --latest --notes-file ../release-notes.md

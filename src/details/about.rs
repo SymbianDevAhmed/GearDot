@@ -87,7 +87,7 @@ impl DetailsCard {
         });
     }
 
-    /// Update check status, the daily-check switch and a "Check now" button.
+    /// Update check status, the automatic check switch and a "Check now" button.
     fn update_status(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         let muted = colour(palette.muted);
         let current = env!("CARGO_PKG_VERSION");

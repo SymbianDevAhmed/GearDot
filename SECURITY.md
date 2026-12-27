@@ -12,6 +12,6 @@ Include the GearDot version, the package (installer or Portable), the steps to r
 
 ## Scope
 
-GearDot runs as the signed-in user and needs no administrator rights. It reads device data over USB HID and Bluetooth, starts its bundled helpers (`GearDot-DeviceProbe.exe` and `HeadsetControl.exe`) from its own folder, and makes one network request: a daily check of the latest release version on GitHub, which can be turned off in About.
+GearDot runs as the signed-in user and needs no administrator rights. It reads device data over USB HID and Bluetooth, starts its bundled helpers (`GearDot-DeviceProbe.exe` and `HeadsetControl.exe`) from its own folder, and asks GitHub for the latest release version every 6 hours, which can be turned off in About. **Update now** downloads the installer of that release from GitHub over HTTPS, compares it with the SHA-256 that GitHub gives for it, and starts it only if they match. The installer is not signed yet; see the [code signing policy](CODE_SIGNING.md).
 
 Problems in the bundled BatteryHub or HeadsetControl components are in scope when GearDot exposes them; they are also reported to those projects.

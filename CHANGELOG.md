@@ -6,6 +6,8 @@ What the numbers mean: [version numbers](README.md#-version-numbers).
 
 **Why 1.2.0 and not 1.1.1:** a patch number (1.1.x) is for fixes only. This release also adds features, so it is a minor version. Settings from 1.1.0 stay as they are.
 
+The 1.2.0 download was replaced on the evening of 27 December 2026 to add **Update now**. If you installed 1.2.0 before that, install it once more: GearDot can't tell the two apart by their number.
+
 ### New
 
 - **Update now** in About installs a new version from inside GearDot. It downloads the installer from GitHub, checks it against the checksum GitHub gives for it, closes, installs and opens again. Settings stay. If anything fails, the version you have keeps working. The portable edition still links to the download page.
