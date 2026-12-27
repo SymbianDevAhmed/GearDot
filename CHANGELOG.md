@@ -2,27 +2,14 @@
 
 What the numbers mean: [version numbers](README.md#-version-numbers).
 
-## 1.3.0 — unreleased
-
-### New
-
-- **Update now** in About installs a new version from inside GearDot. It downloads the installer from GitHub, checks it against the checksum GitHub gives for it, closes, installs and opens again. Settings stay. If anything fails, the version you have keeps working. The portable edition still links to the download page.
-- A dot on **About** in the sidebar while a new version is waiting. The Windows notification is shown once and disappears after a few seconds.
-
-### Changed
-
-- GearDot looks for a new version every 6 hours instead of once a day. It still only asks GitHub for the latest version number, and **Check automatically** in About turns it off.
-
-### Fixed
-
-- About shows the result of the automatic update check while the window is open. It said "Last checked: never" until the window was opened again.
-
 ## 1.2.0 — 2026-12-27
 
 **Why 1.2.0 and not 1.1.1:** a patch number (1.1.x) is for fixes only. This release also adds features, so it is a minor version. Settings from 1.1.0 stay as they are.
 
 ### New
 
+- **Update now** in About installs a new version from inside GearDot. It downloads the installer from GitHub, checks it against the checksum GitHub gives for it, closes, installs and opens again. Settings stay. If anything fails, the version you have keeps working. The portable edition still links to the download page.
+- A dot on **About** in the sidebar while a new version is waiting. The Windows notification is shown once and disappears after a few seconds.
 - The low battery alert for earbuds names the side that is low, such as "right earbud 15%", and each side has its own alert. There is also an alert when the charging case is low.
 - **Noise control** in the right-click menu of the GearDot icon and the taskbar indicator changes the mode of FreeBuds 6i, Pro 4 and Pro 5 without opening the window. It appears while one such pair is connected.
 - **Noise control** for Samsung Galaxy Buds2, Buds2 Pro, Buds FE, Buds3, Buds3 FE, Buds3 Pro, Buds4 and Buds4 Pro, on the Earbuds page and in the right-click menu: Off, Ambient sound and Noise canceling, plus Adaptive on Buds3 Pro, Buds4 and Buds4 Pro. A user confirmed the modes on Buds3 Pro; the other models have not been tried with GearDot. When the earbuds miss a command, GearDot sends it once more, and `monitor.log` says why a change failed.
@@ -32,12 +19,14 @@ What the numbers mean: [version numbers](README.md#-version-numbers).
 
 ### Changed
 
+- GearDot looks for a new version every 6 hours instead of once a day. It still only asks GitHub for the latest version number, and **Check automatically** in About turns it off.
 - Noise control for Huawei earbuds uses the names and symbols of the Huawei app: Off, Awareness and Noise canceling. The page now follows a mode changed on the phone or the earbuds within about 10 seconds, so **Check current mode** is gone. Only the symbol of the selected mode lights up, without a frame around it.
 - **Send report…** in a device's menu replaces **Report on GitHub…**. It uses the detected device name instead of a name you gave the device, and long reports are shortened so the browser can open them. An owner's name in a device name, such as "Ahmed's Buds3 Pro", is left out.
 - A laptop's own touchpad and keyboard, such as "HIDI2C Device", are no longer listed under **No battery reading**. GearDot leaves out the mice and keyboards that Windows says are part of the computer.
 
 ### Fixed
 
+- About shows the result of the automatic update check while the window is open. It kept its old state until the window was opened again.
 - Reading the battery, reading the noise mode and changing it now take turns on Huawei earbuds, which accept one connection at a time.
 - GearDot no longer closes by itself about 20 seconds after it starts on some PCs, which made every device disappear. Reported with AirPods Pro on a laptop.
 - AirPods and Beats keep their battery level between announcements. Each scan started from nothing, so the level, and the taskbar widget with it, vanished whenever the earbuds stayed quiet for a few seconds. The last level now stays for up to 5 minutes while Windows reports them connected.
