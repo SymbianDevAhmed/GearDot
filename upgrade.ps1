@@ -64,10 +64,13 @@ function Stop-GearDot {
 
 function Start-Monitor([string]$Version) {
     Remove-Item $liveStatus -ErrorAction SilentlyContinue
+    # Only this start's lines count: a runner has no OpenGL, so a window opened
+    # earlier by the test logs that it could not be drawn.
+    $seen = if (Test-Path $monitorLog) { @(Get-Content $monitorLog).Count } else { 0 }
     $monitor = Start-Process $geardot -ArgumentList '--background' -PassThru
     Start-Sleep 40
     Assert (-not $monitor.HasExited) "$Version is still running after 40 seconds"
-    $log = Get-Content $monitorLog -Raw
+    $log = (Get-Content $monitorLog | Select-Object -Skip $seen) -join "`n"
     Get-Content $monitorLog | Where-Object { $_ -match '\[(panic|runtime-error|lifecycle)\]' } |
         ForEach-Object { Write-Host "INFO: monitor.log: $_" }
     Assert ($log -match "\[lifecycle\] Started v$([regex]::Escape($Version))") "monitor.log says $Version started"
