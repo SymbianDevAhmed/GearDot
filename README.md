@@ -37,14 +37,14 @@ Connect a compatible device, then click the **GearDot icon** in the Windows noti
 
 | Devices | Earbuds |
 |:---:|:---:|
-| <img src="docs/images/geardot-connected-devices.png" width="360" alt="GearDot Devices with VXE MAD R and HUAWEI MOUSE CD23 mice, a Logitech G435 headset and Soundcore and Huawei earbuds"> | <img src="docs/images/geardot-earbuds.png" width="360" alt="GearDot Earbuds showing a Soundcore overall battery and separate Huawei left, case and right levels"> |
-| Connected peripherals and their battery readings. | Separate component readings and an overall battery fallback. |
+| <img src="docs/images/geardot-connected-devices.png" width="360" alt="GearDot Devices with Huawei earbuds, a phone, HUAWEI MOUSE CD23 and VXE MAD R mice and a Logitech G435 headset"> | <img src="docs/images/geardot-earbuds.png" width="360" alt="GearDot Earbuds showing left, case and right levels of HUAWEI FreeBuds 6i and FreeArc, with the noise modes Off, Awareness and Noise canceling"> |
+| Connected peripherals and their battery readings. | The level of each side and the case, and the noise modes. |
 
 | Taskbar indicator | Charging marker | One icon per type |
 |:---:|:---:|:---:|
 | <img src="docs/images/geardot-taskbar.png" alt="GearDot taskbar icons for earbuds at 90%, a headset at about 94% and a mouse at 65%"> | <img src="docs/images/geardot-charging.png" alt="GearDot taskbar battery percentage with a charging bolt"> | <img src="docs/images/geardot-taskbar-hover.png" width="200" alt="Pointing at the earbuds icon lists four earbuds with their levels"> |
 
-Screenshots are from GearDot 1.1.0. Available readings and controls vary with the connected hardware.
+Screenshots are from GearDot 1.2.0; the taskbar ones are from 1.1.0. Available readings and controls vary with the connected hardware.
 
 ---
 
