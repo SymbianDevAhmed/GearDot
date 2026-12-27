@@ -1,0 +1,44 @@
+name: See whether a notification shows
+on:
+  push:
+    branches: [diag-update]
+    paths: [.github/workflows/notice.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GALLIUM_DRIVER: llvmpipe
+  OLD_BUILD: 52144404194
+jobs:
+  notice:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          gh run download $env:OLD_BUILD -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/old"
+          . ./common.ps1
+          Get-Ready
+          Get-Service Wpn* | ForEach-Object { "INFO $($_.Name) $($_.Status) $($_.StartType)" }
+          $push = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
+          "INFO ToastEnabled=$((Get-ItemProperty $push -ErrorAction SilentlyContinue).ToastEnabled)"
+          "INFO policy=$((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer','HKCU:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -ErrorAction SilentlyContinue | Out-String) -replace '\s+', ' ')"
+          "INFO explorer=$((Get-Process explorer -ErrorAction SilentlyContinue).Id) shell=$((Get-Process ShellExperienceHost -ErrorAction SilentlyContinue).Id)"
+          # A plain Windows balloon, to tell a quiet machine from a fault in GearDot.
+          $icon = New-Object Windows.Forms.NotifyIcon
+          $icon.Icon = [Drawing.SystemIcons]::Information
+          $icon.Visible = $true
+          $icon.ShowBalloonTip(10000, 'Plain notice', 'From PowerShell', 'Info')
+          [Windows.Forms.Application]::DoEvents()
+          Start-Sleep 2; [Windows.Forms.Application]::DoEvents(); Save-Screen plain1
+          Start-Sleep 2; Save-Screen plain2
+          python notice.py
+          Start-Process "$installed\GearDot.exe"
+          foreach ($try in 1..100) {
+              Start-Sleep 1
+              if ((Get-Content "$data\update-check.json" -Raw -ErrorAction SilentlyContinue) -match '"notified": "') { "INFO notified after $try s"; break }
+          }
+          foreach ($shot in 1..3) { Save-Screen "geardot$shot"; Start-Sleep 2 }
+          python notice.py
+          Show-Logs
