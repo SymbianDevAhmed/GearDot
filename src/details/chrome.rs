@@ -123,22 +123,35 @@ pub(super) fn paint_workspace(
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// A page in the sidebar. `notice` puts a dot on its icon and is shown when pointed at.
 pub(super) fn navigation_item(
     ui: &mut egui::Ui,
     palette: &Palette,
     page: Page,
     label: &str,
     selected: bool,
+    notice: Option<&str>,
 ) -> bool {
     let (response, painter) =
         ui.allocate_painter(Vec2::new(ui.available_width(), 48.0), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            true,
+            selected,
+            notice.map_or_else(|| label.to_owned(), |notice| format!("{label}: {notice}")),
+        )
     });
     let bounds = response.rect;
-    if selected || response.hovered() || response.has_focus() {
+    let highlighted = selected || response.hovered() || response.has_focus();
+    if highlighted {
         painter.rect_filled(bounds, 7, colour(palette.selection));
     }
+    let behind = colour(if highlighted {
+        palette.selection
+    } else {
+        palette.background
+    });
     let ink = colour(if selected {
         palette.accent
     } else {
@@ -157,15 +170,7 @@ pub(super) fn navigation_item(
             );
             painter.line_segment([p(-6.0, 6.0), p(-2.0, 6.0)], stroke);
             let phone = Rect::from_min_max(p(1.0, -2.0), p(8.0, 7.0));
-            painter.rect_filled(
-                phone.expand(0.6),
-                2,
-                colour(if selected || response.hovered() || response.has_focus() {
-                    palette.selection
-                } else {
-                    palette.background
-                }),
-            );
+            painter.rect_filled(phone.expand(0.6), 2, behind);
             painter.rect_stroke(phone, 2, stroke, egui::StrokeKind::Inside);
             painter.circle_filled(p(4.5, 4.9), 0.7, ink);
         }
@@ -194,6 +199,14 @@ pub(super) fn navigation_item(
             painter.line_segment([p(0.0, 0.0), p(0.0, 3.5)], stroke);
         }
     }
+    if notice.is_some() {
+        painter.circle(
+            p(7.0, -6.0),
+            4.0,
+            colour(palette.full),
+            Stroke::new(1.5_f32, behind),
+        );
+    }
     let label_bounds = bounds.shrink2(Vec2::new(5.0, 0.0));
     let font = egui::FontId::new(
         CAPTION_SIZE,
@@ -216,5 +229,41 @@ pub(super) fn navigation_item(
     painter
         .with_clip_rect(label_bounds)
         .galley(label_center - text.size() / 2.0, text, ink);
-    response.clicked()
+    match notice {
+        Some(notice) => response.on_hover_text(notice).clicked(),
+        None => response.clicked(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    #[test]
+    fn a_waiting_update_is_named_on_about_and_the_page_still_opens() {
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = opened.clone();
+        let mut fonts_ready = false;
+        let mut harness = Harness::new_ui(move |ui| {
+            if !fonts_ready {
+                install_typography(ui.ctx());
+                fonts_ready = true;
+                return;
+            }
+            let palette = Palette::for_theme(false);
+            let notice = Some("GearDot 9.9.9 is available");
+            if navigation_item(ui, palette, Page::About, "About", false, notice) {
+                seen.set(true);
+            }
+            navigation_item(ui, palette, Page::Settings, "Settings", false, None);
+        });
+        harness.run();
+        harness.get_by_label("Settings");
+        harness
+            .get_by_label("About: GearDot 9.9.9 is available")
+            .click();
+        harness.run();
+        assert!(opened.get());
+    }
 }

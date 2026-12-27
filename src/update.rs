@@ -8,7 +8,10 @@ pub const LATEST_RELEASE_API: &str =
 /// Page where people download the latest release.
 pub const LATEST_RELEASE_PAGE: &str = "https://github.com/SymbianDevAhmed/GearDot/releases/latest";
 /// Minimum time between two automatic checks.
-pub const CHECK_INTERVAL_SECONDS: u64 = 24 * 60 * 60;
+pub const CHECK_INTERVAL_SECONDS: u64 = 6 * 60 * 60;
+/// Where the files of every release are.
+const RELEASE_FILES: &str = "https://github.com/SymbianDevAhmed/GearDot/releases/download/";
+const SETUP_FILE: &str = "GearDot-Setup-x64.exe";
 
 const STATE_FILE: &str = "update-check.json";
 
@@ -22,6 +25,8 @@ pub struct UpdateState {
     pub latest: Option<String>,
     /// Version a notification was already shown for.
     pub notified: Option<String>,
+    /// Version whose installer was started from About, until GearDot starts again.
+    pub installing: Option<String>,
 }
 
 impl UpdateState {
@@ -52,6 +57,24 @@ impl UpdateState {
         self.available(current)
             .filter(|latest| self.notified.as_deref() != Some(*latest))
     }
+
+    /// The version whose installer ran before this start, and whether `current` shows that it
+    /// was installed.
+    pub fn finish_installing(&mut self, current: &str) -> Option<(String, bool)> {
+        let version = self.installing.take()?;
+        let installed = !is_newer(&version, current);
+        Some((version, installed))
+    }
+}
+
+/// The installer of a release, with what is needed to check the downloaded file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setup {
+    pub version: String,
+    pub url: String,
+    /// SHA-256 of the file as GitHub reports it, in lower case.
+    pub sha256: String,
+    pub size: u64,
 }
 
 /// "just now", "5 min ago", "3 h ago", "yesterday" or "3 days ago".
@@ -97,23 +120,57 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-/// The version of the latest release in a GitHub `releases/latest` response.
-/// Drafts and pre-releases are ignored.
-pub fn latest_from_json(json: &str) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Release {
-        tag_name: String,
-        #[serde(default)]
-        draft: bool,
-        #[serde(default)]
-        prerelease: bool,
-    }
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asset {
+    name: String,
+    size: u64,
+    digest: Option<String>,
+    browser_download_url: String,
+}
+
+/// Reads a GitHub `releases/latest` response. Drafts and pre-releases are ignored.
+fn latest_release(json: &str) -> Option<(String, Vec<Asset>)> {
     let release: Release = serde_json::from_str(json).ok()?;
     if release.draft || release.prerelease {
         return None;
     }
     let [major, minor, patch] = parse_version(&release.tag_name)?;
-    Some(format!("{major}.{minor}.{patch}"))
+    Some((format!("{major}.{minor}.{patch}"), release.assets))
+}
+
+/// The version of the latest release in a GitHub `releases/latest` response.
+pub fn latest_from_json(json: &str) -> Option<String> {
+    latest_release(json).map(|(version, _)| version)
+}
+
+/// The installer of the latest release. `None` when the release has none, or when GitHub gives
+/// no usable checksum for it.
+pub fn setup_from_json(json: &str) -> Option<Setup> {
+    let (version, assets) = latest_release(json)?;
+    let asset = assets.into_iter().find(|asset| asset.name == SETUP_FILE)?;
+    let sha256 = asset.digest?.strip_prefix("sha256:")?.to_ascii_lowercase();
+    let usable = asset.size > 0
+        && sha256.len() == 64
+        && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && asset.browser_download_url.starts_with(RELEASE_FILES);
+    usable.then_some(Setup {
+        version,
+        url: asset.browser_download_url,
+        sha256,
+        size: asset.size,
+    })
 }
 
 #[cfg(test)]
@@ -150,12 +207,84 @@ mod tests {
         assert_eq!(latest_from_json(r#"{"message":"Not Found"}"#), None);
     }
 
+    fn release(change: impl Fn(&mut serde_json::Value)) -> String {
+        let mut json = serde_json::json!({
+            "tag_name": "geardot-1.3.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {
+                    "name": "GearDot-Portable.zip",
+                    "size": 5,
+                    "digest": format!("sha256:{}", "0".repeat(64)),
+                    "browser_download_url": "https://github.com/SymbianDevAhmed/GearDot/releases/download/geardot-1.3.0/GearDot-Portable.zip",
+                },
+                {
+                    "name": "GearDot-Setup-x64.exe",
+                    "size": 5_032_638,
+                    "digest": format!("sha256:{}", "a1".repeat(32)),
+                    "browser_download_url": "https://github.com/SymbianDevAhmed/GearDot/releases/download/geardot-1.3.0/GearDot-Setup-x64.exe",
+                },
+            ],
+        });
+        change(&mut json);
+        json.to_string()
+    }
+
+    #[test]
+    fn finds_the_installer_of_the_latest_release() {
+        assert_eq!(
+            setup_from_json(&release(|_| {})),
+            Some(Setup {
+                version: "1.3.0".into(),
+                url: "https://github.com/SymbianDevAhmed/GearDot/releases/download/geardot-1.3.0/GearDot-Setup-x64.exe".into(),
+                sha256: "a1".repeat(32),
+                size: 5_032_638,
+            })
+        );
+    }
+
+    #[test]
+    fn an_installer_that_cannot_be_checked_is_not_offered() {
+        let changes: [fn(&mut serde_json::Value); 8] = [
+            |json| json["draft"] = true.into(),
+            |json| json["prerelease"] = true.into(),
+            |json| json["assets"][1]["name"] = "Other.exe".into(),
+            |json| json["assets"][1]["digest"] = serde_json::Value::Null,
+            |json| json["assets"][1]["digest"] = "sha256:a1".into(),
+            |json| json["assets"][1]["digest"] = format!("sha256:{}", "zz".repeat(32)).into(),
+            |json| json["assets"][1]["size"] = 0.into(),
+            |json| {
+                json["assets"][1]["browser_download_url"] =
+                    "https://github.com/SomeoneElse/GearDot/releases/download/geardot-1.3.0/GearDot-Setup-x64.exe".into()
+            },
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            assert_eq!(setup_from_json(&release(change)), None, "change {index}");
+        }
+    }
+
+    #[test]
+    fn tells_once_what_became_of_an_update() {
+        for (current, installed) in [("1.3.0", true), ("1.4.0", true), ("1.2.0", false)] {
+            let mut state = UpdateState {
+                installing: Some("1.3.0".into()),
+                ..UpdateState::default()
+            };
+            assert_eq!(
+                state.finish_installing(current),
+                Some(("1.3.0".into(), installed))
+            );
+            assert_eq!(state.finish_installing(current), None);
+        }
+    }
+
     #[test]
     fn announces_each_new_version_once() {
         let mut state = UpdateState {
             checked_at: 100,
             latest: Some("1.0.1".into()),
-            notified: None,
+            ..UpdateState::default()
         };
         assert_eq!(state.available("1.0.0"), Some("1.0.1"));
         assert_eq!(state.to_announce("1.0.0"), Some("1.0.1"));
@@ -189,13 +318,13 @@ mod tests {
     }
 
     #[test]
-    fn checks_at_most_once_a_day() {
+    fn checks_every_six_hours() {
         let state = UpdateState {
             checked_at: 1_000,
             ..UpdateState::default()
         };
-        assert!(!state.due(1_000 + CHECK_INTERVAL_SECONDS - 1));
-        assert!(state.due(1_000 + CHECK_INTERVAL_SECONDS));
+        assert!(!state.due(1_000 + 6 * 3600 - 1));
+        assert!(state.due(1_000 + 6 * 3600));
         assert!(state.due(500), "a clock moved backwards triggers a check");
         assert!(UpdateState::default().due(0));
     }

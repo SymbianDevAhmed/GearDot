@@ -125,6 +125,8 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         update_request: None,
         unlisted_request: None,
         update_state: UpdateState::load(),
+        update_install: None,
+        can_update: !demo && runtime::installed_by_setup(),
         update_feedback: None,
         forecast_history: None,
     }
@@ -207,6 +209,10 @@ struct DetailsCard {
     /// USB devices being listed for a report about a device GearDot does not show.
     unlisted_request: Option<std::sync::mpsc::Receiver<Result<Vec<UsbDevice>, String>>>,
     update_state: UpdateState,
+    /// The update started from About: its download, check and installer start.
+    update_install: Option<std::sync::mpsc::Receiver<std::io::Result<()>>>,
+    /// Whether an installer can update this copy; a portable copy is replaced by hand.
+    can_update: bool,
     update_feedback: Feedback,
     /// Battery history for card forecasts, reloaded at most once a minute.
     forecast_history: Option<(u64, crate::history::DeviceHistory)>,
@@ -553,6 +559,10 @@ impl eframe::App for DetailsCard {
         let now = Instant::now();
         if !self.demo && now >= self.next_widget_sync {
             self.sync_widget_settings();
+            // The monitor checks for updates by itself while the window is open.
+            if self.update_request.is_none() {
+                self.update_state = UpdateState::load();
+            }
             self.next_widget_sync = now + Duration::from_secs(1);
         }
         let motion = self.motion.get_or_insert({
@@ -737,7 +747,7 @@ impl eframe::App for DetailsCard {
             .show(ctx, |ui| {
                 // Everyday pages at the top.
                 for (page, label) in [(Page::Overview, "Devices"), (Page::Earbuds, "Earbuds")] {
-                    if navigation_item(ui, palette, page, label, self.page == page) {
+                    if navigation_item(ui, palette, page, label, self.page == page, None) {
                         self.request_destination(Destination::Page(page), ctx, now);
                     }
                 }
@@ -750,13 +760,21 @@ impl eframe::App for DetailsCard {
                     Page::Diagnostics,
                     "Diagnostics",
                     self.page == Page::Diagnostics,
+                    None,
                 ) {
                     self.request_destination(Destination::Page(Page::Diagnostics), ctx, now);
                 }
                 // App pages at the bottom, set apart by a divider.
+                let update = self
+                    .update_state
+                    .available(env!("CARGO_PKG_VERSION"))
+                    .map(|version| format!("GearDot {version} is available"));
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    for (page, label) in [(Page::About, "About"), (Page::Settings, "Settings")] {
-                        if navigation_item(ui, palette, page, label, self.page == page) {
+                    for (page, label, notice) in [
+                        (Page::About, "About", update.as_deref()),
+                        (Page::Settings, "Settings", None),
+                    ] {
+                        if navigation_item(ui, palette, page, label, self.page == page, notice) {
                             self.request_destination(Destination::Page(page), ctx, now);
                         }
                     }

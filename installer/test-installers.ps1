@@ -69,6 +69,25 @@ $installed = $defaultInstallFolder
 $log = Join-Path $packages 'install-exe.log'
 Invoke-Installer $exe "/S /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$log`"" $log
 Test-Install
+
+# GearDot starts its own update this way: the installer waits until GearDot has closed and opens
+# it again.
+$monitor = Start-Process (Join-Path $installed 'GearDot.exe') -ArgumentList '--background' -PassThru
+Start-Sleep 5
+$update = Start-Process $exe -ArgumentList '/S /UPDATE' -PassThru
+Start-Sleep 3
+if ($update.HasExited) { throw 'The update did not wait for GearDot to close.' }
+[Threading.EventWaitHandle]::OpenExisting('Local\GearDot.ExitForUpdate').Set() | Out-Null
+if (-not $monitor.WaitForExit(15000)) { throw 'GearDot did not close for the update.' }
+if (-not $update.WaitForExit(90000)) { throw 'The update timed out.' }
+if ($update.ExitCode -ne 0) { throw "Update exit code $($update.ExitCode)." }
+Start-Sleep 5
+$opened = @(Get-Process GearDot -ErrorAction SilentlyContinue)
+if (-not $opened) { throw 'GearDot did not open again after the update.' }
+$opened | Stop-Process -Force
+Start-Sleep 2
+Write-Host 'Update waited for GearDot, installed, and opened it again.'
+
 $innoUninstaller = Get-ChildItem -LiteralPath $installed -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($innoUninstaller) {
     Invoke-Installer $innoUninstaller.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' ''

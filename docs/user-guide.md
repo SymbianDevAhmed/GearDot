@@ -12,7 +12,7 @@ Download a Windows 10 or 11 x64 package from [GitHub Releases](https://github.co
 
 Choose one installer. The EXE opens a classic setup wizard. Both installers let you choose the installation folder and select **Launch GearDot** at the end. Run the same installer again to **Repair** or **Uninstall**.
 
-For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetControl.exe` alongside `GearDot.exe`. Right-click the notification-area icon and choose **Exit** before installing an update. If you installed a preview with a higher version number, uninstall it in **Settings → Apps** before installing the stable release.
+For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetControl.exe` alongside `GearDot.exe`. Right-click the notification-area icon and choose **Exit** before you install an update by hand. An installed copy can update itself from **About**. If you installed a preview with a higher version number, uninstall it in **Settings → Apps** before installing the stable release.
 
 ## Using GearDot
 
@@ -35,7 +35,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 | **Settings → Notifications** | Low-battery threshold, notification types, sounds and a test notification. Earbuds that report each part get a separate low battery alert for the left side, the right side and the charging case. |
 | **Diagnostics** | Rescan, copy a report and open the logs folder. One list shows every detected device with its connection, level and where the level comes from (the device, an estimate, Windows, XInput or HID). HID battery calibration is folded under it: capture reference percentages at least five points apart, and GearDot saves the mapping if both point to one matching HID field. |
 | **Settings → Settings backup** | **Backup** saves your settings and shows when the last backup was made. **Restore…** applies any GearDot backup, from this PC or another one. Backups hold settings, not battery history. |
-| **About → Updates** | GearDot checks GitHub for a newer release once a day and shows one notification per new version. Turn off **Check automatically** to stop the check, or use **Check now**. |
+| **About → Updates** | GearDot checks GitHub for a newer release every 6 hours and shows one notification per new version. A dot stays on **About** in the sidebar until you update. **Update now** downloads it, closes GearDot, installs it and opens GearDot again; your settings stay. The portable edition links to the download page instead. Turn off **Check automatically** to stop the check, or use **Check now**. |
 
 Settings save as soon as you change them. **Restore defaults** asks first, and keeps Start with Windows, HID calibrations and linked devices.
 
