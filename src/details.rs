@@ -125,6 +125,8 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         update_request: None,
         unlisted_request: None,
         update_state: UpdateState::load(),
+        update_install: None,
+        can_update: !demo && runtime::installed_by_setup(),
         update_feedback: None,
         forecast_history: None,
     }
@@ -207,6 +209,10 @@ struct DetailsCard {
     /// USB devices being listed for a report about a device GearDot does not show.
     unlisted_request: Option<std::sync::mpsc::Receiver<Result<Vec<UsbDevice>, String>>>,
     update_state: UpdateState,
+    /// The update started from About: its download, check and installer start.
+    update_install: Option<std::sync::mpsc::Receiver<std::io::Result<()>>>,
+    /// Whether an installer can update this copy; a portable copy is replaced by hand.
+    can_update: bool,
     update_feedback: Feedback,
     /// Battery history for card forecasts, reloaded at most once a minute.
     forecast_history: Option<(u64, crate::history::DeviceHistory)>,

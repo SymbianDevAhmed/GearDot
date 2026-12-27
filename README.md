@@ -54,6 +54,7 @@ Screenshots are from GearDot 1.1.0. Available readings and controls vary with th
 - **Noise control.** Change the noise mode of [supported Huawei and Samsung earbuds](#-supported-devices) from the Earbuds page or the right-click menu.
 - **Taskbar and edge slider.** Keep battery readings visible on the taskbar, with one icon per device type, or in an optional slider at the screen edge. Configure each display independently.
 - **Time left and alerts.** See the time left or the time until full on each card, get low-battery alerts, and mute them for an hour from the right-click menu. Battery history stays on your PC.
+- **Updates.** Install a new version from **About** without opening a browser.
 - **Profiles and diagnostics.** Rename, pin and hide devices, link one device's two connections, send a filled-in report about a device with a form or on GitHub, and calibrate readings for compatible devices.
 
 **First use:** Open **Devices** from the GearDot icon near the clock. Pin a peripheral to keep it at the top, or open **Earbuds** for left, right and case levels. Right-click the icon or the taskbar indicator for quick options such as **Mute alerts**. Settings save as soon as you change them; point at an ⓘ to see what a setting does.

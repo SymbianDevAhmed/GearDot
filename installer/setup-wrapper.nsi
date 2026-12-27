@@ -11,6 +11,7 @@ ShowInstDetails show
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
+!include "FileFunc.nsh"
 
 !ifndef VERSION
 !error "Pass -DVERSION"
@@ -36,6 +37,9 @@ Var LaunchChoice
 Var DetailButton
 Var DetailText
 Var DetailsVisible
+; Set by /UPDATE, which GearDot passes when it updates itself: wait until it has closed, show
+; only the progress page, and open GearDot again.
+Var Update
 
 !define MUI_ICON "GearDot.ico"
 !define MUI_ABORTWARNING
@@ -62,6 +66,14 @@ Function .onInit
     ${If} $0 != ""
         StrCpy $INSTDIR $0
     ${EndIf}
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} $0 "/UPDATE" $1
+    ${IfNot} ${Errors}
+        StrCpy $Update 1
+        SetAutoClose true
+    ${EndIf}
+
     StrCpy $Mode "install"
     System::Call 'msi::MsiQueryProductStateW(w "${PRODUCT_CODE}") i.r0'
     ${If} $0 == 5
@@ -71,11 +83,15 @@ FunctionEnd
 
 Function NewInstallOnly
     ${If} $Mode != "install"
+    ${OrIf} $Update == 1
         Abort
     ${EndIf}
 FunctionEnd
 
 Function CompletePage
+    ${If} $Update == 1
+        Abort
+    ${EndIf}
     !insertmacro MUI_HEADER_TEXT "Setup complete" "Review the result or open the installation log."
     nsDialogs::Create 1018
     Pop $0
@@ -146,6 +162,7 @@ FunctionEnd
 
 Function MaintenancePage
     ${If} $Mode == "install"
+    ${OrIf} $Update == 1
         Abort
     ${EndIf}
     !insertmacro MUI_HEADER_TEXT "Maintain GearDot" "Choose an action and click Next."
@@ -180,7 +197,49 @@ Function MaintenanceLeave
     ${EndIf}
 FunctionEnd
 
+; Windows does not let a running program's file be opened for writing.
+!macro WaitUntilClosed FILE
+    ${If} ${FileExists} "$INSTDIR\${FILE}"
+        ${Do}
+            ClearErrors
+            FileOpen $0 "$INSTDIR\${FILE}" a
+            ${IfNot} ${Errors}
+                FileClose $0
+                ${ExitDo}
+            ${EndIf}
+            ${If} $1 >= 160
+                ${ExitDo}
+            ${EndIf}
+            IntOp $1 $1 + 1
+            Sleep 250
+        ${Loop}
+    ${EndIf}
+!macroend
+
+; Waits up to 40 seconds. $1 counts the tries.
+Function WaitForGearDot
+    DetailPrint "Waiting for GearDot to close..."
+    StrCpy $1 0
+    !insertmacro WaitUntilClosed "GearDot.exe"
+    !insertmacro WaitUntilClosed "GearDot-DeviceProbe.exe"
+    !insertmacro WaitUntilClosed "HeadsetControl.exe"
+FunctionEnd
+
+Function OpenGearDot
+    SetOutPath "$INSTDIR"
+    Exec '"$INSTDIR\GearDot.exe"'
+FunctionEnd
+
 Section
+    ${If} $Update == 1
+        Call WaitForGearDot
+        ${If} $1 >= 160
+            MessageBox MB_ICONSTOP "GearDot did not close, so it was not updated. Exit it from its icon next to the clock and try again." /SD IDOK
+            SetErrorLevel 1618
+            Call OpenGearDot
+            Quit
+        ${EndIf}
+    ${EndIf}
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File "GearDot-Setup-x64.msi"
@@ -213,6 +272,14 @@ Section
     ${ElseIf} $Result != 0
         MessageBox MB_ICONSTOP "GearDot Setup could not finish (code $Result). See $LogFile." /SD IDOK
         SetErrorLevel $Result
+        ${If} $Update == 1
+            ; Windows Installer has put the previous version back.
+            Call OpenGearDot
+            Quit
+        ${EndIf}
         Abort
+    ${EndIf}
+    ${If} $Update == 1
+        Call OpenGearDot
     ${EndIf}
 SectionEnd

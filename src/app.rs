@@ -107,6 +107,8 @@ pub struct TrayApp {
     pending: [bool; 2],
     confirming_usb_disconnect: [bool; 2],
     quitting: bool,
+    /// Set when the window starts an update and needs the monitor to close.
+    exit_request: crate::runtime::ExitRequest,
     suspended: bool,
     epoch: u64,
     last_wall_check: u64,
@@ -311,6 +313,7 @@ impl TrayApp {
             pending: [false; 2],
             confirming_usb_disconnect: [false; 2],
             quitting: false,
+            exit_request: crate::runtime::ExitRequest::listen(),
             suspended: false,
             epoch: 0,
             last_wall_check: unix_now(),
@@ -373,6 +376,7 @@ impl TrayApp {
             let _ = proxy.send_event(Event::Widget(event));
         });
         self.notifier = Some(Notifier::new());
+        self.finish_update();
         self.update_ui();
         Ok(())
     }
@@ -737,7 +741,32 @@ impl TrayApp {
         }
     }
 
-    /// Starts the daily release check when due, and announces each new version once.
+    /// Removes the installer of an update from About, and says once what became of the update.
+    fn finish_update(&mut self) {
+        crate::update_check::remove_download();
+        let mut state = UpdateState::load();
+        let Some((version, installed)) = state.finish_installing(env!("CARGO_PKG_VERSION")) else {
+            return;
+        };
+        let _ = state.save();
+        let (title, text) = if installed {
+            (
+                "GearDot was updated",
+                concat!("This is GearDot ", env!("CARGO_PKG_VERSION"), ".").to_owned(),
+            )
+        } else {
+            (
+                "GearDot was not updated",
+                format!("GearDot {version} could not be installed. Open About to try again."),
+            )
+        };
+        let _ = Log::Monitor.event("update", &format!("{title}: {version}"));
+        if let Some(notifier) = self.notifier.as_mut() {
+            notifier.show(title, &text, installed, self.settings.notification_sound);
+        }
+    }
+
+    /// Starts the release check when due, and announces each new version once.
     fn poll_update_check(&mut self, now: Instant) {
         if let Some(receiver) = &self.update_check {
             match receiver.try_recv() {
@@ -748,10 +777,8 @@ impl TrayApp {
                         if let Some(notifier) = self.notifier.as_mut() {
                             notifier.show(
                                 "GearDot update available",
-                                &format!(
-                                    "GearDot {version} is ready. Open Settings to download it."
-                                ),
-                                false,
+                                &format!("GearDot {version} is ready. Open About to get it."),
+                                true,
                                 self.settings.notification_sound,
                             );
                         }
@@ -1630,6 +1657,11 @@ impl ApplicationHandler<Event> for TrayApp {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if now >= self.next_settings {
+            if self.exit_request.received() {
+                let _ = Log::Monitor.event("update", "Closing so the installer can run");
+                self.exit(event_loop);
+                return;
+            }
             self.refresh_settings(now);
             if !self.suspended && self.settings.independent_displays {
                 let readings = widget_readings(&self.settings, &self.snapshot, unix_now());

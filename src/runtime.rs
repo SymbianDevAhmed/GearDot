@@ -12,12 +12,16 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE, HWND,
-        LPARAM, LRESULT, WPARAM,
+        LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
     },
+    Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE},
     System::{
         LibraryLoader::GetModuleHandleW,
         Registry::*,
-        Threading::{CreateMutexW, OpenMutexW, MUTEX_MODIFY_STATE},
+        Threading::{
+            CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, SetEvent, WaitForSingleObject,
+            EVENT_MODIFY_STATE, MUTEX_MODIFY_STATE,
+        },
     },
     UI::{Shell::*, WindowsAndMessaging::*},
 };
@@ -71,6 +75,70 @@ pub fn monitor_running() -> bool {
         CloseHandle(handle);
         true
     }
+}
+
+/// Lets the window ask the monitor to exit, so the installer can replace the program files.
+pub struct ExitRequest(HANDLE);
+impl ExitRequest {
+    const NAME: &str = r"Local\GearDot.ExitForUpdate";
+
+    /// Starts listening. A request made before this is not seen.
+    pub fn listen() -> Self {
+        Self::listen_named(Self::NAME)
+    }
+
+    fn listen_named(name: &str) -> Self {
+        Self(unsafe { CreateEventW(null(), 0, 0, wide(name).as_ptr()) })
+    }
+
+    pub fn received(&self) -> bool {
+        !self.0.is_null() && unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+    }
+
+    /// Asks the running monitor, if any, to exit.
+    pub fn send() {
+        Self::send_named(Self::NAME);
+    }
+
+    fn send_named(name: &str) {
+        unsafe {
+            let event = OpenEventW(EVENT_MODIFY_STATE, 0, wide(name).as_ptr());
+            if !event.is_null() {
+                SetEvent(event);
+                CloseHandle(event);
+            }
+        }
+    }
+}
+impl Drop for ExitRequest {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+/// SHA-256 of `bytes` in lower-case hex, from Windows.
+pub fn sha256(bytes: &[u8]) -> io::Result<String> {
+    let length = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+    let mut hash = [0u8; 32];
+    let status = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            null(),
+            0,
+            bytes.as_ptr(),
+            length,
+            hash.as_mut_ptr(),
+            hash.len() as u32,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::other(format!("BCryptHash failed ({status:#x})")));
+    }
+    Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 pub fn in_menu_mode() -> bool {
@@ -209,6 +277,60 @@ fn same_startup_executable(registered: &Path, current: &Path) -> bool {
             .ok()
             .zip(current.canonicalize().ok())
             .is_some_and(|(registered, current)| normalize(&registered) == normalize(&current))
+}
+
+/// Whether this copy is the one the installer put on this PC, so an installer can update it.
+pub fn installed_by_setup() -> bool {
+    let key = wide(r"Software\GearDot");
+    let name = wide("InstallFolder");
+    let mut folder = [0u16; 1024];
+    let mut bytes = size_of_val(&folder) as u32;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            folder.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if result != 0 || wireless_battery_monitor::preferences::is_portable() {
+        return false;
+    }
+    let length = folder.iter().position(|unit| *unit == 0).unwrap_or(0);
+    let installed = Path::new(&OsString::from_wide(&folder[..length])).join("GearDot.exe");
+    std::env::current_exe().is_ok_and(|current| same_startup_executable(&installed, &current))
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn hashes_like_the_published_checksums() {
+        assert_eq!(
+            sha256(b"abc").unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn an_exit_request_is_received_once_and_only_by_a_listening_monitor() {
+        let name = format!(r"Local\GearDot.ExitTest.{}", std::process::id());
+        ExitRequest::send_named(&name);
+        let monitor = ExitRequest::listen_named(&name);
+        assert!(!monitor.received());
+        ExitRequest::send_named(&name);
+        assert!(monitor.received());
+        assert!(!monitor.received());
+    }
+
+    #[test]
+    fn a_build_that_no_installer_made_is_not_updated_by_one() {
+        assert!(!installed_by_setup());
+    }
 }
 
 #[cfg(test)]

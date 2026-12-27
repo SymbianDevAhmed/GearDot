@@ -26,4 +26,4 @@ Every signing request is approved manually. All team members use multi-factor au
 
 ## Privacy
 
-GearDot makes one network request: a daily check of the latest release version on GitHub, which can be turned off in About. It sends no device data or usage data anywhere.
+GearDot asks GitHub for the latest release version every 6 hours, which can be turned off in About. When you choose **Update now**, it also downloads the installer of that release from GitHub. It sends no device data or usage data anywhere.
