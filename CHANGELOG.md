@@ -1,5 +1,7 @@
 # Changelog
 
+What the numbers mean: [version numbers](README.md#-version-numbers).
+
 ## 1.2.0 — 2026-12-27
 
 **Why 1.2.0 and not 1.1.1:** a patch number (1.1.x) is for fixes only. This release also adds features, so it is a minor version. Settings from 1.1.0 stay as they are.

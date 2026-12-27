@@ -1,6 +1,6 @@
 # 🤝 Contributing
 
-This is a private, owner-maintained project. Contributors need repository access.
+GearDot is maintained by its owner. Bug reports, device reports and pull requests are welcome; for a larger change, open an issue first.
 
 ## Development
 - Use Rust 1.99 or later with the MSVC toolchain on Windows. Build the bundled device probe with MinGW-w64 (`g++` and `windres` on PATH).
@@ -23,7 +23,7 @@ Run `BUILD.cmd` on Windows to build the application and its bundled device probe
 
 ## Reporting a bug
 
-Include the app version, Windows version, device model/connection type, reproduction steps, expected and observed result. The Settings page can open local diagnostic logs. Review any material before sharing it; omit personal paths, USB serial numbers or unrelated system data.
+Include the app version, Windows version, device model/connection type, reproduction steps, expected and observed result. The logs folder opens from **Diagnostics**. Review any material before sharing it; omit personal paths, USB serial numbers or unrelated system data.
 
 ## Hardware support
 

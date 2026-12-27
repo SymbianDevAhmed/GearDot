@@ -1,17 +1,14 @@
 # 🗺️ Roadmap
 
+What is in each release is in the [changelog](CHANGELOG.md).
+
 | Area | Status |
 |---|---|
-| Logitech G435 battery estimate | Released |
-| VXE MAD R battery/charge reading | Released |
-| Native dual taskbar widget and original icon | Released |
-| Settings, startup, independent reconnect and alerts | Implemented on main |
-| Device visibility, appearance, charge/full status and analytics | Implemented on main |
-| About, notification test, diagnostic logs, backup, custom names | Implemented on main |
-| Portable local data, private package builds, profiles, wake recovery and CSV export | Implemented on main |
-| Windows installer source and executable metadata | Implemented; installer smoke test pending |
-| Signed Windows release | Future; requires trusted signing identity |
-| Additional device adapters | Future; requires model-specific evidence |
-| Cross-platform UI | Future exploration |
+| Installing updates from inside GearDot | In progress |
+| Battery of the RIG WX1 and of the Tezarre TK63 on its receiver | Waiting for a documented way to read them ([#20](https://github.com/SymbianDevAhmed/GearDot/issues/20)) |
+| Noise control on more earbuds | The [listed models](docs/earbud-support.md#earbud-controls) need confirmation from owners |
+| Signed Windows release | Planned; see the [code signing policy](CODE_SIGNING.md) |
+| More devices | From [device reports](https://github.com/SymbianDevAhmed/GearDot/issues/new?template=device-report.yml) with evidence of how the battery is read |
+| Other operating systems | Not planned for now |
 
-Release readiness includes successful automated checks, a real Windows smoke test, verified charge/Full behaviour on the MAD R and explicit approval to package a release. New devices are selected based on actual hardware and supported read-only reports. G435 charge state remains unknown unless confirmed by reliable device evidence.
+GearDot only sends a device commands that are documented for it, so a device without a known battery reader is listed without a level.
