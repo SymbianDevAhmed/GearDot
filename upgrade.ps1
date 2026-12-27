@@ -68,6 +68,8 @@ function Start-Monitor([string]$Version) {
     Start-Sleep 40
     Assert (-not $monitor.HasExited) "$Version is still running after 40 seconds"
     $log = Get-Content $monitorLog -Raw
+    Get-Content $monitorLog | Where-Object { $_ -match '\[(panic|runtime-error|lifecycle)\]' } |
+        ForEach-Object { Write-Host "INFO: monitor.log: $_" }
     Assert ($log -match "\[lifecycle\] Started v$([regex]::Escape($Version))") "monitor.log says $Version started"
     Assert ($log -notmatch '\[(panic|runtime-error)\]') "$Version logged no panic or runtime error"
     $live = Get-Content $liveStatus -Raw | ConvertFrom-Json
