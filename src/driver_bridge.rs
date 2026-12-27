@@ -224,15 +224,10 @@ pub fn same_named_device(left: &InputPeripheral, right: &InputPeripheral) -> boo
         && !left.name.trim().is_empty()
         && !normalized_device_name(&left.name).is_empty()
         && normalized_device_name(&left.name) == normalized_device_name(&right.name)
-        && match (left.usb_ids, right.usb_ids) {
-            (Some(a), Some(b)) => {
-                a == b
-                    && (left.connection() == right.connection()
-                        || left.connection() == Connection::Unknown
-                        || right.connection() == Connection::Unknown)
-            }
-            _ => left.connection() == right.connection(),
-        }
+        && left.usb_ids.zip(right.usb_ids).is_none_or(|(a, b)| a == b)
+        && (left.connection() == right.connection()
+            || left.connection() == Connection::Unknown
+            || right.connection() == Connection::Unknown)
 }
 
 fn different_containers(left: &InputPeripheral, right: &InputPeripheral) -> bool {
@@ -1254,15 +1249,15 @@ mod tests {
     fn a_bluetooth_mouse_with_two_names_is_one_card() {
         use wireless_battery_monitor::preferences::{BluetoothReading, LiveSnapshot};
         // Issue 20: Windows lists the mouse as "LIFT"; both readers use the mouse's own name.
-        let cards = |mice: &[&str], units: &[&str]| {
+        let cards = |mice: &[&str], units: &[&str], wdbm_ids: (u16, u16)| {
             let mut input_peripherals = Vec::new();
-            for provider in ["batteryhub-", "wdbm-"] {
+            for (provider, (vid, pid)) in [("batteryhub-", (0x046d, 0xb031)), ("wdbm-", wdbm_ids)] {
                 let mut readings: Vec<_> = (0..mice.len())
                     .map(|index| Reading {
                         key: format!("logi:unit:{index}"),
                         via: "USB / Bluetooth".into(),
-                        vid: 0x046d,
-                        pid: 0xb031,
+                        vid,
+                        pid,
                         percent: 50,
                         ..reading("Logitech LIFT VERTICAL ERGONOMIC MOUSE")
                     })
@@ -1295,13 +1290,16 @@ mod tests {
                 .map(|d| format!("{} ({:?})", d.name, d.connection()));
             windows.chain(readers).collect::<Vec<_>>()
         };
-        assert_eq!(
-            cards(&["mouse"], &["mouse"]),
-            ["Logitech LIFT VERTICAL ERGONOMIC MOUSE (Bluetooth)"]
-        );
-        // Neither of two such mice may disappear, whichever one a reading belongs to.
-        let two = cards(&["first", "second"], &["first", "second"]);
-        assert_eq!(two.iter().filter(|name| *name == "LIFT").count(), 2);
+        // The second reader sent no IDs at first, which left it a card of its own.
+        for wdbm_ids in [(0x046d, 0xb031), (0, 0)] {
+            assert_eq!(
+                cards(&["mouse"], &["mouse"], wdbm_ids),
+                ["Logitech LIFT VERTICAL ERGONOMIC MOUSE (Bluetooth)"]
+            );
+            // Neither of two such mice may disappear, whichever one a reading belongs to.
+            let two = cards(&["first", "second"], &["first", "second"], wdbm_ids);
+            assert_eq!(two.iter().filter(|name| *name == "LIFT").count(), 2);
+        }
     }
 
     #[test]
