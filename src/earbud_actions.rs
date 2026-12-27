@@ -73,16 +73,25 @@ pub fn request(id: &str, action: Action) -> io::Result<Option<Action>> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let action = serde_json::to_string(&action).map_err(io::Error::other)?;
-    crate::bluetooth::run_probe(
+    // Galaxy Buds that do not answer take the longest: 8 seconds for a turn, then about 15.
+    crate::bluetooth::run_probe::<Result<_, String>>(
         &std::env::current_exe()?,
         &["--earbud-action", id, &action],
-        Duration::from_secs(10),
-        1024,
+        Duration::from_secs(25),
+        4096,
         None,
-    )
+    )?
+    .map_err(io::Error::other)
 }
 
-pub fn respond(id: &str, action: &str) -> Result<(), Box<dyn std::error::Error>> {
+/// Runs in a process of its own, which prints the new mode or the reason for the failure.
+pub fn respond(id: &str, action: &str) -> io::Result<()> {
+    let result = perform(id, action).map_err(|error| error.to_string());
+    serde_json::to_writer(io::stdout().lock(), &result)?;
+    Ok(())
+}
+
+fn perform(id: &str, action: &str) -> Result<Option<Action>, Box<dyn std::error::Error>> {
     let action: Action = serde_json::from_str(action)?;
     let snapshot = LiveSnapshot::load();
     let settings = Settings::load();
@@ -107,19 +116,17 @@ pub fn respond(id: &str, action: &str) -> Result<(), Box<dyn std::error::Error>>
         .ok_or_else(|| {
             io::Error::other("Windows could not uniquely identify a connected Bluetooth device")
         })?;
-    let result = if action == Action::Disconnect {
+    if action == Action::Disconnect {
         crate::bluetooth::disconnect_classic(address)?;
-        None
+        return Ok(None);
+    }
+    let mode = if crate::huawei_earbuds::windows::supports_noise(&device.name) {
+        crate::huawei_earbuds::windows::noise_mode(address, &device.name, action)
+            .ok_or("The earbuds did not confirm their noise mode")?
+    } else if crate::galaxy_buds::has_adaptive_mode(&device.name).is_some() {
+        crate::galaxy_buds::windows::noise_mode(address, action)?
     } else {
-        let mode = if crate::huawei_earbuds::windows::supports_noise(&device.name) {
-            crate::huawei_earbuds::windows::noise_mode(address, &device.name, action)
-        } else if crate::galaxy_buds::has_adaptive_mode(&device.name).is_some() {
-            crate::galaxy_buds::windows::noise_mode(address, action)
-        } else {
-            return Err(io::Error::other("Noise control is unavailable for this model").into());
-        };
-        Some(mode.ok_or_else(|| io::Error::other("The earbuds did not confirm their noise mode"))?)
+        return Err("Noise control is unavailable for this model".into());
     };
-    serde_json::to_writer(io::stdout().lock(), &result)?;
-    Ok(())
+    Ok(Some(mode))
 }

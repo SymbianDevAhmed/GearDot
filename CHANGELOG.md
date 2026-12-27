@@ -6,7 +6,7 @@
 
 - The low battery alert for earbuds names the side that is low, such as "right earbud 15%", and each side has its own alert. There is also an alert when the charging case is low.
 - **Noise control** in the right-click menu of the GearDot icon and the taskbar indicator changes the mode of FreeBuds 6i, Pro 4 and Pro 5 without opening the window. It appears while one such pair is connected.
-- **Noise control** for Samsung Galaxy Buds2, Buds2 Pro, Buds FE, Buds3, Buds3 FE, Buds3 Pro, Buds4 and Buds4 Pro, on the Earbuds page and in the right-click menu: Off, Ambient sound and Noise canceling, plus Adaptive on Buds3 Pro, Buds4 and Buds4 Pro. Not yet tried on real earbuds with GearDot.
+- **Noise control** for Samsung Galaxy Buds2, Buds2 Pro, Buds FE, Buds3, Buds3 FE, Buds3 Pro, Buds4 and Buds4 Pro, on the Earbuds page and in the right-click menu: Off, Ambient sound and Noise canceling, plus Adaptive on Buds3 Pro, Buds4 and Buds4 Pro. Not yet confirmed on real earbuds with GearDot. When the earbuds do not answer, `monitor.log` says why.
 - **My device isn't listed…** in Devices makes a report with the names of your connected USB and Bluetooth devices and the model IDs of the USB ones, so support for a missing device can be added. Serial numbers and Bluetooth addresses are left out.
 - Reports can be sent with a Google form, without a GitHub account. **My device isn't listed…** and **Send report…** show the report in GearDot first, where you name the device, choose what is wrong and delete anything you do not want to share. Then open it in the form or on GitHub, or copy it.
 
@@ -29,7 +29,7 @@
 - **Copy report** in the menu of a Bluetooth device copies its report instead of saying "Device report unavailable."
 - A Bluetooth name that Windows cut in the middle of a letter no longer ends in "�".
 - Earbuds with "Buds" in their name, such as "Ahmed's Buds3 Pro", stay on the Earbuds page when a scan does not get the level of each side.
-- A Bluetooth mouse or keyboard whose own name differs from its name in Windows is listed once. A Logitech Lift was shown as both "LIFT" and "Logitech LIFT VERTICAL ERGONOMIC MOUSE".
+- A Bluetooth mouse or keyboard whose own name differs from its name in Windows is listed once. A Logitech Lift was shown as both "LIFT" and "Logitech LIFT VERTICAL ERGONOMIC MOUSE", then twice under the second name.
 - GameSir Cyclone 2 (`3537:100B`) shows its own name instead of "Xbox 360 Controller for Windows".
 - A device plugged into a USB hub no longer takes the hub's name, such as "USB2.1 Hub".
 - A controller with keyboard or mouse interfaces is listed once.

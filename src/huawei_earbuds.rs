@@ -108,7 +108,11 @@ fn reported_noise_mode(stream: &[u8]) -> Option<u8> {
 pub mod windows {
     use super::{battery_report, reported_noise_mode, Report};
     use crate::bt_serial::{Socket, Turn, SERIAL_PORT};
+    use std::time::Duration;
     use wireless_battery_monitor::preferences::normalized_device_name;
+
+    /// How long to wait for another GearDot process that talks to the earbuds.
+    const TURN: Duration = Duration::from_secs(3);
 
     // Read the overall level, component levels and charging state.
     const QUERY: [u8; 14] = [0x5a, 0, 9, 0, 1, 8, 1, 0, 2, 0, 3, 0, 0xfb, 0xb9];
@@ -163,7 +167,7 @@ pub mod windows {
                 (expected == Action::ReadNoise || expected == mode).then_some(mode)
             })
         };
-        let _turn = Turn::wait(address);
+        let _turn = Turn::wait(address, TURN);
         for channel in [Some(1), None] {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;
@@ -200,7 +204,7 @@ pub mod windows {
             [None, Some(1)]
         };
         let mut overall = None;
-        let _turn = Turn::wait(address);
+        let _turn = Turn::wait(address, TURN);
         for channel in routes {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;

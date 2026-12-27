@@ -12,6 +12,9 @@ const EXTENDED_STATUS_UPDATED: u8 = 0x61;
 const NOISE_CONTROLS_UPDATE: u8 = 0x77;
 /// Sent to the earbuds to choose a mode.
 const NOISE_CONTROLS: u8 = 0x78;
+/// Their answer to a message: its ID, then the value in use now. Seen on Galaxy Buds3 by Silverbud
+/// (Sliv3er/Silverbud, docs/PROTOCOL.md).
+const ACKNOWLEDGED: u8 = 0x42;
 
 /// Whether these Galaxy Buds also have the Adaptive mode, or `None` for all other earbuds and for
 /// older Galaxy Buds, which use other messages.
@@ -46,24 +49,49 @@ fn frame(id: u8, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// The last noise mode in a stream of frames from the earbuds.
-fn reported_mode(mut stream: &[u8]) -> Option<u8> {
-    let mut last = None;
-    while let Some(start) = stream.iter().position(|byte| *byte == 0xfd) {
-        stream = &stream[start..];
-        let Some((id, payload, rest)) = read_frame(stream) else {
+/// The complete messages in a stream from the earbuds, with what they carry.
+fn messages(mut stream: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    std::iter::from_fn(move || {
+        while let Some(start) = stream.iter().position(|byte| *byte == 0xfd) {
+            stream = &stream[start..];
+            if let Some((id, payload, rest)) = read_frame(stream) {
+                stream = rest;
+                return Some((id, payload));
+            }
             stream = &stream[1..];
-            continue;
-        };
-        let mode = match id {
-            EXTENDED_STATUS_UPDATED => payload.get(12),
-            NOISE_CONTROLS_UPDATE => payload.first(),
+        }
+        None
+    })
+}
+
+/// The last noise mode in a stream of frames from the earbuds.
+fn reported_mode(stream: &[u8]) -> Option<u8> {
+    messages(stream)
+        .filter_map(|(id, payload)| match (id, payload) {
+            (EXTENDED_STATUS_UPDATED, _) => payload.get(12),
+            (NOISE_CONTROLS_UPDATE, _) => payload.first(),
+            (ACKNOWLEDGED, [NOISE_CONTROLS, mode, ..]) => Some(mode),
             _ => None,
-        };
-        last = mode.copied().filter(|mode| *mode <= 3).or(last);
-        stream = rest;
+        })
+        .copied()
+        .filter(|mode| *mode <= 3)
+        .last()
+}
+
+/// What the earbuds sent, for the log.
+fn heard(stream: &[u8]) -> String {
+    if stream.is_empty() {
+        return "nothing".into();
     }
-    last
+    let ids: String = messages(stream)
+        .take(20)
+        .map(|(id, _)| format!(" {id:02X}"))
+        .collect();
+    if ids.is_empty() {
+        format!("{} bytes that are no message", stream.len())
+    } else {
+        format!("messages{ids}")
+    }
 }
 
 /// The message at the start of the stream, and what follows it.
@@ -82,15 +110,17 @@ fn read_frame(stream: &[u8]) -> Option<(u8, &[u8], &[u8])> {
 
 #[cfg(windows)]
 pub mod windows {
-    use super::{frame, reported_mode, NOISE_CONTROLS};
+    use super::{frame, heard, reported_mode, NOISE_CONTROLS};
     use crate::{
-        bt_serial::{Socket, Turn},
+        bt_serial::{Socket, Turn, SERIAL_PORT},
         earbud_actions::Action,
     };
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// Samsung's own serial service on Galaxy Buds2 and later.
     const SERVICE: u128 = 0x2e73a4ad_332d_41fc_90e2_16bef06523f2;
+    /// The earbuds need a moment between two connections.
+    const PAUSE: Duration = Duration::from_millis(300);
 
     fn action(mode: u8) -> Option<Action> {
         Some(match mode {
@@ -102,35 +132,83 @@ pub mod windows {
         })
     }
 
-    /// Reads the mode, or sets it and returns it once the earbuds report it.
-    pub fn noise_mode(address: u64, wanted: Action) -> Option<Action> {
-        // The earbuds describe themselves as soon as the connection opens. Nothing is sent before
-        // that, so only Galaxy Buds ever get a command.
-        let connect = || {
-            let socket = Socket::open(address, SERVICE, None)?;
-            let current = socket.listen(Duration::from_millis(2500), reported_mode)?;
-            Some((socket, action(current)?))
+    /// Connects and waits until the earbuds have described themselves, which they do as soon as the
+    /// connection opens. Nothing is sent before that, so only Galaxy Buds ever get a command.
+    /// The services and waits are those of the battery reader (galaxy_buds.cpp).
+    fn connect(address: u64, deadline: Instant) -> Result<(Socket, Action), String> {
+        let within = |seconds| {
+            Duration::from_secs(seconds).min(deadline.saturating_duration_since(Instant::now()))
         };
-        let _turn = Turn::wait(address);
-        let (socket, current) = connect()?;
+        let mut failures = Vec::new();
+        for (name, service) in [
+            ("Samsung service", SERVICE),
+            ("serial port", SERIAL_PORT),
+            ("Samsung service", SERVICE),
+        ] {
+            if !failures.is_empty() {
+                std::thread::sleep(PAUSE);
+            }
+            if within(1) < Duration::from_secs(1) {
+                break;
+            }
+            let failure = match Socket::connect(address, service, None, within(4)) {
+                Ok(socket) => {
+                    let mut received = heard(&[]);
+                    let mode = socket.listen(within(3), |stream| {
+                        received = heard(stream);
+                        reported_mode(stream)
+                    });
+                    if let Some(mode) = mode.and_then(action) {
+                        return Ok((socket, mode));
+                    }
+                    format!("connected, received {received}")
+                }
+                Err(code) => format!("not connected, error {code}"),
+            };
+            failures.push(format!("{name}: {failure}"));
+        }
+        Err(if failures.is_empty() {
+            "no time left to connect".into()
+        } else {
+            failures.join("; ")
+        })
+    }
+
+    /// Reads the mode, or sets it and returns it once the earbuds report it.
+    pub fn noise_mode(address: u64, wanted: Action) -> Result<Action, String> {
+        // The battery reader can need up to 7 seconds for its first service.
+        let _turn = Turn::wait(address, Duration::from_secs(8));
+        // A read repeats by itself and must not keep the battery reader waiting; a click is worth
+        // more tries.
+        let seconds = if wanted == Action::ReadNoise { 7 } else { 12 };
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        let (socket, current) = connect(address, deadline)?;
         if wanted == Action::ReadNoise || wanted == current {
-            return Some(current);
+            return Ok(current);
         }
-        let mode = (0..=3).find(|mode| action(*mode) == Some(wanted))?;
+        let mode = (0..=3)
+            .find(|mode| action(*mode) == Some(wanted))
+            .ok_or("not a noise mode")?;
         if !socket.write(&frame(NOISE_CONTROLS, &[mode])) {
-            return None;
+            return Err("the mode could not be sent".into());
         }
-        let confirmed = socket.listen(Duration::from_millis(800), |stream| {
+        let mut received = heard(&[]);
+        let confirmed = socket.listen(Duration::from_secs(2), |stream| {
+            received = heard(stream);
             reported_mode(stream).filter(|reported| *reported == mode)
         });
         drop(socket);
         if confirmed.is_some() {
-            return Some(wanted);
+            return Ok(wanted);
         }
         // They may change the mode without a report: connect again and read it.
-        connect()
-            .map(|(_, current)| current)
-            .filter(|current| *current == wanted)
+        std::thread::sleep(PAUSE);
+        match connect(address, deadline)? {
+            (_, current) if current == wanted => Ok(wanted),
+            (_, current) => Err(format!(
+                "asked for {wanted:?}, still {current:?}, received {received}"
+            )),
+        }
     }
 }
 
@@ -165,6 +243,29 @@ mod tests {
         assert_eq!(reported_mode(&stream), Some(2));
         stream.extend(frame(NOISE_CONTROLS_UPDATE, &[3, 0]));
         assert_eq!(reported_mode(&stream), Some(3));
+    }
+
+    #[test]
+    fn an_acknowledged_mode_is_the_one_in_use() {
+        let mut stream = status(0);
+        // ACK of another message, then of NOISE_CONTROLS with the mode the earbuds use now.
+        stream.extend(frame(ACKNOWLEDGED, &[0x88, 1]));
+        assert_eq!(reported_mode(&stream), Some(0));
+        stream.extend(frame(ACKNOWLEDGED, &[NOISE_CONTROLS, 1]));
+        assert_eq!(reported_mode(&stream), Some(1));
+        stream.extend(frame(ACKNOWLEDGED, &[NOISE_CONTROLS]));
+        assert_eq!(reported_mode(&stream), Some(1));
+    }
+
+    #[test]
+    fn a_failed_read_tells_what_was_heard() {
+        assert_eq!(heard(&[]), "nothing");
+        assert_eq!(heard(&[1, 2, 3]), "3 bytes that are no message");
+        let mut stream = frame(0x60, &[0, 90, 90, 1, 1, 0x11, 70]);
+        stream.extend(frame(ACKNOWLEDGED, &[NOISE_CONTROLS, 1]));
+        assert_eq!(heard(&stream), "messages 60 42");
+        // A log line is cut after 300 characters.
+        assert!(heard(&stream.repeat(200)).len() < 120);
     }
 
     #[test]

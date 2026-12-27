@@ -6,6 +6,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 const MODE_CHECK: Duration = Duration::from_secs(10);
 /// Unanswered checks after which the last mode is no longer shown as the current one.
 const MODE_MISSES: u8 = 3;
+/// How often the page asks earbuds that did not answer. Each try can take the connection that the
+/// battery reader needs.
+const MODE_RETRY: Duration = Duration::from_secs(30);
 
 /// The last noise mode one pair of earbuds confirmed.
 #[derive(Default)]
@@ -17,8 +20,13 @@ pub(super) struct NoiseMode {
 
 impl NoiseMode {
     fn due(&self, now: Instant) -> bool {
+        let wait = if self.missed < MODE_MISSES {
+            MODE_CHECK
+        } else {
+            MODE_RETRY
+        };
         self.checked
-            .is_none_or(|checked| now.saturating_duration_since(checked) >= MODE_CHECK)
+            .is_none_or(|checked| now.saturating_duration_since(checked) >= wait)
     }
 
     fn answered(&mut self, mode: Option<EarbudAction>) {
@@ -38,9 +46,32 @@ fn ask_earbuds(id: &str, action: EarbudAction) -> Receiver<std::io::Result<Optio
     let (sender, receiver) = std::sync::mpsc::channel();
     let device = id.to_owned();
     std::thread::spawn(move || {
-        let _ = sender.send(crate::earbud_actions::request(&device, action));
+        let result = crate::earbud_actions::request(&device, action);
+        let line = news(
+            &mut LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()),
+            result.as_ref().err().map(ToString::to_string),
+        );
+        if let Some(line) = line {
+            let _ = Log::Monitor.event("earbuds", &line);
+        }
+        let _ = sender.send(result);
     });
     receiver
+}
+
+static LAST_FAILURE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The line for the log, if there is news: the open page asks every 10 seconds, and the same
+/// failure each time would fill the log.
+fn news(last: &mut Option<String>, failure: Option<String>) -> Option<String> {
+    if *last == failure {
+        return None;
+    }
+    *last = failure;
+    Some(match last {
+        Some(reason) => format!("No answer: {reason}"),
+        None => "They answer again".into(),
+    })
 }
 
 impl DetailsCard {
@@ -315,12 +346,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failure_is_logged_once_until_it_changes() {
+        let mut last = None;
+        assert_eq!(news(&mut last, None), None);
+        let failed = |reason: &str| Some(reason.to_owned());
+        assert_eq!(
+            news(&mut last, failed("error 10060")),
+            failed("No answer: error 10060")
+        );
+        assert_eq!(news(&mut last, failed("error 10060")), None);
+        assert_eq!(
+            news(&mut last, failed("nothing")),
+            failed("No answer: nothing")
+        );
+        assert_eq!(news(&mut last, None), failed("They answer again"));
+        assert_eq!(news(&mut last, None), None);
+    }
+
+    #[test]
     fn noise_mode_is_checked_every_ten_seconds() {
         let start = Instant::now();
         let mut mode = NoiseMode::default();
         assert!(mode.due(start));
         mode.checked = Some(start);
         assert!(!mode.due(start + Duration::from_secs(9)));
+        assert!(mode.due(start + MODE_CHECK));
+        // Earbuds that do not answer are asked less often, until they do.
+        for _ in 0..MODE_MISSES {
+            mode.answered(None);
+        }
+        assert!(!mode.due(start + MODE_CHECK));
+        assert!(mode.due(start + MODE_RETRY));
+        mode.answered(Some(EarbudAction::Off));
         assert!(mode.due(start + MODE_CHECK));
     }
 
