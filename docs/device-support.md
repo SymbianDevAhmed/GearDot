@@ -152,7 +152,7 @@ Connection options and battery reporting in Windows are separate. For example, t
 
 These checks exercise the connection and battery matching logic with fixtures. Each hardware and firmware combination still requires a physical test.
 
-**Settings → Screen-edge slider** controls the strip and device detail card animations. The card slides out beside the device under the pointer. Adjust its duration and hover delay separately from the strip. Use **Play animation** to preview changes before saving.
+**Settings → Screen-edge slider** turns on a battery strip at the edge of the screen. Point at a device on the strip and its detail card slides out beside it. **Hover delay** sets how long to point at the edge before the slider opens. With the slider on, point at the preview in the same section to try it.
 
 GearDot matches Bluetooth records by radio identity or Windows device container across the native, BatteryHub and W.D.B.M readers. For uniquely matched readers that omit the container, GearDot can also match the Windows device name.
 
