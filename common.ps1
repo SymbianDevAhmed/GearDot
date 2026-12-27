@@ -22,6 +22,10 @@ function Press($name, $seconds = 10) {
         if ($window) {
             $root = [Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
             $found = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $is)
+            # About is called "About: GearDot 1.3.0 is available" while a new version is waiting.
+            if (-not $found) {
+                $found = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like "${name}: *" } | Select-Object -First 1
+            }
             if ($found) { break }
         }
         Start-Sleep -Milliseconds 250

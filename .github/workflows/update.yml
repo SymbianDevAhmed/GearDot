@@ -9,8 +9,8 @@ permissions:
 env:
   GH_TOKEN: ${{ github.token }}
   GALLIUM_DRIVER: llvmpipe
-  OLD_BUILD: 52147540490
-  NEW_BUILD: 52147537944
+  OLD_BUILD: 52151924277
+  NEW_BUILD: 52151921712
 jobs:
   published:
     name: From 1.1.9 to the published release
