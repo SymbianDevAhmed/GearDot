@@ -560,7 +560,7 @@ impl eframe::App for DetailsCard {
         if !self.demo && now >= self.next_widget_sync {
             self.sync_widget_settings();
             // The monitor checks for updates by itself while the window is open.
-            if self.page == Page::About && self.update_request.is_none() {
+            if self.update_request.is_none() {
                 self.update_state = UpdateState::load();
             }
             self.next_widget_sync = now + Duration::from_secs(1);
@@ -747,7 +747,7 @@ impl eframe::App for DetailsCard {
             .show(ctx, |ui| {
                 // Everyday pages at the top.
                 for (page, label) in [(Page::Overview, "Devices"), (Page::Earbuds, "Earbuds")] {
-                    if navigation_item(ui, palette, page, label, self.page == page) {
+                    if navigation_item(ui, palette, page, label, self.page == page, None) {
                         self.request_destination(Destination::Page(page), ctx, now);
                     }
                 }
@@ -760,13 +760,21 @@ impl eframe::App for DetailsCard {
                     Page::Diagnostics,
                     "Diagnostics",
                     self.page == Page::Diagnostics,
+                    None,
                 ) {
                     self.request_destination(Destination::Page(Page::Diagnostics), ctx, now);
                 }
                 // App pages at the bottom, set apart by a divider.
+                let update = self
+                    .update_state
+                    .available(env!("CARGO_PKG_VERSION"))
+                    .map(|version| format!("GearDot {version} is available"));
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    for (page, label) in [(Page::About, "About"), (Page::Settings, "Settings")] {
-                        if navigation_item(ui, palette, page, label, self.page == page) {
+                    for (page, label, notice) in [
+                        (Page::About, "About", update.as_deref()),
+                        (Page::Settings, "Settings", None),
+                    ] {
+                        if navigation_item(ui, palette, page, label, self.page == page, notice) {
                             self.request_destination(Destination::Page(page), ctx, now);
                         }
                     }
