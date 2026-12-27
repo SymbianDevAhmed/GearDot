@@ -6,4 +6,8 @@ ignore = [
     # this code is never compiled into a release. Review when eframe is upgraded.
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
+    # zbus 4 is in the lock file for the same Linux-only screen-reader support
+    # (accesskit_unix). `cargo tree --target x86_64-pc-windows-msvc -i zbus` finds nothing,
+    # so it is not in the Windows program. Added 2026-12-27; review when eframe is upgraded.
+    "RUSTSEC-2026-0724",
 ]
