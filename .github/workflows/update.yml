@@ -1,0 +1,96 @@
+name: Try an update from inside GearDot
+on:
+  push:
+    branches: [diag-update]
+    paths: [.github/workflows/update.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GALLIUM_DRIVER: llvmpipe
+  OLD_BUILD: 52144404194
+  NEW_BUILD: 52144401802
+jobs:
+  published:
+    name: From 1.1.9 to the published release
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          gh run watch $env:OLD_BUILD -R $env:GITHUB_REPOSITORY --interval 20 | Out-Null
+          gh run watch $env:NEW_BUILD -R $env:GITHUB_REPOSITORY --interval 20 | Out-Null
+          gh run download $env:OLD_BUILD -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/old"
+          . ./common.ps1
+          Get-Ready
+          Start-Process "$installed\GearDot.exe"
+          Start-Sleep 60
+          # The first check runs a minute after the start and shows a notification.
+          foreach ($shot in 1..5) { Start-Sleep 3; Save-Screen "notice$shot" }
+          Show-State 'after the check'
+          Press 'About'; Start-Sleep 2
+          Save-Screen about
+          Press 'Update now'
+          Start-Sleep 12
+          Show-State 'after Update now'
+          Save-Screen setup
+          $setup = Get-Process GearDot-Setup-x64 -ErrorAction SilentlyContinue
+          "SETUP path=$($setup.Path) hash=$((Get-FileHash "$data\update\GearDot-Setup-x64.exe").Hash.ToLower())"
+          # 1.2.0 does not know /UPDATE and shows its normal wizard, so finish it by command.
+          $setup | Stop-Process
+          Start-Sleep 1
+          (Start-Process "$data\update\GearDot-Setup-x64.exe" -ArgumentList '/S' -PassThru -Wait).ExitCode
+          Show-State 'after the installer'
+          Show-Logs
+  complete:
+    name: From 1.1.9 to 1.3.0, with failures first
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          gh run watch $env:OLD_BUILD -R $env:GITHUB_REPOSITORY --interval 20 | Out-Null
+          gh run watch $env:NEW_BUILD -R $env:GITHUB_REPOSITORY --interval 20 | Out-Null
+          gh run download $env:OLD_BUILD -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/old"
+          gh run download $env:NEW_BUILD -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/new"
+          . ./common.ps1
+          Get-Ready
+          ./fake-github.ps1 -Setup "$env:RUNNER_TEMP\new\GearDot-Setup-x64.exe" -Version 1.3.0
+          Start-Process "$installed\GearDot.exe"
+          Start-Sleep 15
+          # A setting that must survive the update.
+          $settings = "$data\settings.json"
+          Press 'Settings'; Start-Sleep 1; Press 'Compact cards'; Start-Sleep 2
+          "SETTINGS before $((Get-FileHash $settings).Hash) compact=$((Get-Content $settings -Raw | ConvertFrom-Json).compact_device_cards)"
+          Press 'About'; Start-Sleep 1; Press 'Check now'; Start-Sleep 4
+          Save-Screen available
+          # 1. A damaged download must not run.
+          Set-Content mode.txt damaged
+          Press 'Update now'; Start-Sleep 8
+          Show-State 'after a damaged download'
+          Save-Screen damaged
+          Set-Content mode.txt ok
+          # 2. A program file that stays in use: Setup must give up and open GearDot again.
+          $held = [IO.File]::Open("$installed\HeadsetControl.exe", 'Open', 'Read', 'Read')
+          Press 'Update now'; Start-Sleep 10
+          Show-State 'while a file is in use'
+          Save-Screen waiting
+          Start-Sleep 42
+          Save-Screen gaveup
+          [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+          Start-Sleep 12
+          $held.Close()
+          Show-State 'after Setup gave up'
+          Save-Screen reopened
+          # 3. The update itself.
+          Press 'About'; Start-Sleep 1; Press 'Update now'
+          foreach ($shot in 1..4) { Start-Sleep 3; Save-Screen "updating$shot"; Show-State "updating $shot" }
+          Start-Sleep 15
+          Show-State 'after the update'
+          Save-Screen updated
+          Press 'About'; Start-Sleep 2; Save-Screen newabout
+          "SETTINGS after $((Get-FileHash $settings).Hash) compact=$((Get-Content $settings -Raw | ConvertFrom-Json).compact_device_cards)"
+          Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like '*GearDot*' | ForEach-Object { "LISTED $($_.DisplayName) $($_.DisplayVersion)" }
+          Show-Logs
+          Get-Content server.log | ForEach-Object { "SERVER $_" }
