@@ -41,6 +41,7 @@ function Show-State($label) {
 }
 
 function Get-Ready($build) {
+    ./quiet.ps1
     & "$env:RUNNER_TEMP\old\GearDot-Setup-x64.exe" /S | Out-Null
     gh release download -R pal1000/mesa-dist-win -p '*release-msvc.7z' -D "$env:RUNNER_TEMP/mesa"
     7z x (Get-ChildItem "$env:RUNNER_TEMP/mesa/*.7z").FullName "-o$env:RUNNER_TEMP/mesa/out" 'x64/*.dll' -y | Out-Null
@@ -49,7 +50,15 @@ function Get-Ready($build) {
     Set-ItemProperty 'HKLM:/SOFTWARE/Policies/Microsoft/Edge' HideFirstRunExperience 1 -Type DWord
 }
 
+function Show-Installed {
+    $windows = New-Object -ComObject WindowsInstaller.Installer
+    foreach ($product in $windows.RelatedProducts('{82CA2FD7-A4D0-4832-A922-4233A2C5DB34}')) {
+        "LISTED $($windows.ProductInfo($product, 'InstalledProductName')) $($windows.ProductInfo($product, 'VersionString'))"
+    }
+}
+
 function Show-Logs {
+    python notice.py
     Get-Content "$data\monitor.log" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'responded' } | ForEach-Object { "MONITOR $_" }
     Get-Content "$data\ui.log" -ErrorAction SilentlyContinue | ForEach-Object { "UILOG $_" }
     Get-ChildItem $data -Recurse -File | ForEach-Object { "FILE $($_.FullName.Substring($data.Length)) $($_.Length)" }
