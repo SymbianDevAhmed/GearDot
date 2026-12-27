@@ -73,11 +73,11 @@ pub fn request(id: &str, action: Action) -> io::Result<Option<Action>> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let action = serde_json::to_string(&action).map_err(io::Error::other)?;
-    // Galaxy Buds that do not answer take the longest: 8 seconds for a turn, then about 15.
+    // Galaxy Buds that do not answer take the longest: 8 seconds for a turn, then about 17.
     crate::bluetooth::run_probe::<Result<_, String>>(
         &std::env::current_exe()?,
         &["--earbud-action", id, &action],
-        Duration::from_secs(25),
+        Duration::from_secs(30),
         4096,
         None,
     )?

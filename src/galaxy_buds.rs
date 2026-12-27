@@ -108,9 +108,29 @@ fn read_frame(stream: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     (crc(message).to_le_bytes() == checksum).then_some((*id, payload, rest))
 }
 
+/// A connection to one pair of earbuds.
+trait Earbuds {
+    /// Opens a new connection and returns the mode they report on it.
+    fn connect(&mut self) -> Result<u8, String>;
+    /// Sends the mode and returns whether they report it as theirs.
+    fn ask(&mut self, mode: u8) -> Result<bool, String>;
+}
+
+/// Sets the mode over an open connection and returns whether the earbuds use it now. Buds3 Pro
+/// missed the command 10 seconds after they connected to the PC (issue 20), so it is sent twice.
+fn set_mode(earbuds: &mut impl Earbuds, mode: u8) -> Result<bool, String> {
+    for _ in 0..2 {
+        // They may also change the mode without a report.
+        if earbuds.ask(mode)? || earbuds.connect()? == mode {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(windows)]
 pub mod windows {
-    use super::{frame, heard, reported_mode, NOISE_CONTROLS};
+    use super::{frame, heard, reported_mode, set_mode, Earbuds, NOISE_CONTROLS};
     use crate::{
         bt_serial::{Socket, Turn, SERIAL_PORT},
         earbud_actions::Action,
@@ -132,46 +152,76 @@ pub mod windows {
         })
     }
 
-    /// Connects and waits until the earbuds have described themselves, which they do as soon as the
-    /// connection opens. Nothing is sent before that, so only Galaxy Buds ever get a command.
-    /// The services and waits are those of the battery reader (galaxy_buds.cpp).
-    fn connect(address: u64, deadline: Instant) -> Result<(Socket, Action), String> {
-        let within = |seconds| {
-            Duration::from_secs(seconds).min(deadline.saturating_duration_since(Instant::now()))
-        };
-        let mut failures = Vec::new();
-        for (name, service) in [
-            ("Samsung service", SERVICE),
-            ("serial port", SERIAL_PORT),
-            ("Samsung service", SERVICE),
-        ] {
-            if !failures.is_empty() {
-                std::thread::sleep(PAUSE);
-            }
-            if within(1) < Duration::from_secs(1) {
-                break;
-            }
-            let failure = match Socket::connect(address, service, None, within(4)) {
-                Ok(socket) => {
-                    let mut received = heard(&[]);
-                    let mode = socket.listen(within(3), |stream| {
-                        received = heard(stream);
-                        reported_mode(stream)
-                    });
-                    if let Some(mode) = mode.and_then(action) {
-                        return Ok((socket, mode));
-                    }
-                    format!("connected, received {received}")
-                }
-                Err(code) => format!("not connected, error {code}"),
-            };
-            failures.push(format!("{name}: {failure}"));
+    struct Link {
+        address: u64,
+        deadline: Instant,
+        socket: Option<Socket>,
+        /// What came after the last command, for the log.
+        received: String,
+    }
+
+    impl Link {
+        fn within(&self, seconds: u64) -> Duration {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            Duration::from_secs(seconds).min(left)
         }
-        Err(if failures.is_empty() {
-            "no time left to connect".into()
-        } else {
-            failures.join("; ")
-        })
+    }
+
+    impl Earbuds for Link {
+        /// Waits until the earbuds have described themselves, which they do as soon as the
+        /// connection opens. Nothing is sent before that, so only Galaxy Buds ever get a command.
+        /// The services and waits are those of the battery reader (galaxy_buds.cpp).
+        fn connect(&mut self) -> Result<u8, String> {
+            let mut pause = self.socket.take().is_some();
+            let mut failures = Vec::new();
+            for (name, service) in [
+                ("Samsung service", SERVICE),
+                ("serial port", SERIAL_PORT),
+                ("Samsung service", SERVICE),
+            ] {
+                if std::mem::replace(&mut pause, true) {
+                    std::thread::sleep(PAUSE);
+                }
+                if self.within(1) < Duration::from_secs(1) {
+                    break;
+                }
+                let failure = match Socket::connect(self.address, service, None, self.within(4)) {
+                    Ok(socket) => {
+                        let mut received = heard(&[]);
+                        let mode = socket.listen(self.within(3), |stream| {
+                            received = heard(stream);
+                            reported_mode(stream)
+                        });
+                        if let Some(mode) = mode {
+                            self.socket = Some(socket);
+                            return Ok(mode);
+                        }
+                        format!("connected, received {received}")
+                    }
+                    Err(code) => format!("not connected, error {code}"),
+                };
+                failures.push(format!("{name}: {failure}"));
+            }
+            Err(if failures.is_empty() {
+                "no time left to connect".into()
+            } else {
+                failures.join("; ")
+            })
+        }
+
+        fn ask(&mut self, mode: u8) -> Result<bool, String> {
+            let socket = self.socket.as_ref().ok_or("not connected")?;
+            if !socket.write(&frame(NOISE_CONTROLS, &[mode])) {
+                return Err("the mode could not be sent".into());
+            }
+            let mut received = heard(&[]);
+            let confirmed = socket.listen(Duration::from_secs(2), |stream| {
+                received = heard(stream);
+                reported_mode(stream).filter(|reported| *reported == mode)
+            });
+            self.received = received;
+            Ok(confirmed.is_some())
+        }
     }
 
     /// Reads the mode, or sets it and returns it once the earbuds report it.
@@ -180,34 +230,27 @@ pub mod windows {
         let _turn = Turn::wait(address, Duration::from_secs(8));
         // A read repeats by itself and must not keep the battery reader waiting; a click is worth
         // more tries.
-        let seconds = if wanted == Action::ReadNoise { 7 } else { 12 };
-        let deadline = Instant::now() + Duration::from_secs(seconds);
-        let (socket, current) = connect(address, deadline)?;
+        let seconds = if wanted == Action::ReadNoise { 7 } else { 15 };
+        let mut link = Link {
+            address,
+            deadline: Instant::now() + Duration::from_secs(seconds),
+            socket: None,
+            received: String::new(),
+        };
+        let current = action(link.connect()?).ok_or("an unknown mode")?;
         if wanted == Action::ReadNoise || wanted == current {
             return Ok(current);
         }
         let mode = (0..=3)
             .find(|mode| action(*mode) == Some(wanted))
             .ok_or("not a noise mode")?;
-        if !socket.write(&frame(NOISE_CONTROLS, &[mode])) {
-            return Err("the mode could not be sent".into());
-        }
-        let mut received = heard(&[]);
-        let confirmed = socket.listen(Duration::from_secs(2), |stream| {
-            received = heard(stream);
-            reported_mode(stream).filter(|reported| *reported == mode)
-        });
-        drop(socket);
-        if confirmed.is_some() {
-            return Ok(wanted);
-        }
-        // They may change the mode without a report: connect again and read it.
-        std::thread::sleep(PAUSE);
-        match connect(address, deadline)? {
-            (_, current) if current == wanted => Ok(wanted),
-            (_, current) => Err(format!(
-                "asked for {wanted:?}, still {current:?}, received {received}"
-            )),
+        if set_mode(&mut link, mode)? {
+            Ok(wanted)
+        } else {
+            Err(format!(
+                "asked for {wanted:?} twice, still {current:?}, received {}",
+                link.received
+            ))
         }
     }
 }
@@ -243,6 +286,45 @@ mod tests {
         assert_eq!(reported_mode(&stream), Some(2));
         stream.extend(frame(NOISE_CONTROLS_UPDATE, &[3, 0]));
         assert_eq!(reported_mode(&stream), Some(3));
+    }
+
+    /// Earbuds that miss the first commands, and may say nothing about the one they follow.
+    struct Deaf {
+        misses: u8,
+        silent: bool,
+        asked: u8,
+        mode: u8,
+    }
+
+    impl Earbuds for Deaf {
+        fn connect(&mut self) -> Result<u8, String> {
+            Ok(self.mode)
+        }
+
+        fn ask(&mut self, mode: u8) -> Result<bool, String> {
+            self.asked += 1;
+            if self.asked <= self.misses {
+                return Ok(false);
+            }
+            self.mode = mode;
+            Ok(!self.silent)
+        }
+    }
+
+    #[test]
+    fn a_missed_command_is_sent_once_more() {
+        for silent in [false, true] {
+            for (misses, asked, set) in [(0, 1, true), (1, 2, true), (2, 2, false)] {
+                let mut earbuds = Deaf {
+                    misses,
+                    silent,
+                    asked: 0,
+                    mode: 0,
+                };
+                assert_eq!(set_mode(&mut earbuds, 2), Ok(set));
+                assert_eq!(earbuds.asked, asked);
+            }
+        }
     }
 
     #[test]
