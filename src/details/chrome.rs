@@ -203,7 +203,7 @@ pub(super) fn navigation_item(
         painter.circle(
             p(7.0, -6.0),
             4.0,
-            colour(palette.accent),
+            colour(palette.full),
             Stroke::new(1.5_f32, behind),
         );
     }
