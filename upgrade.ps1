@@ -120,9 +120,35 @@ Write-Host '--- 1.2.0 over it'
 $upgradeStarted = Get-Date
 Invoke-Setup $new 'new'
 Start-Sleep 5
-$left = @(Get-Process GearDot -ErrorAction SilentlyContinue | Where-Object StartTime -lt $upgradeStarted)
-Assert ($left.Count -eq 0) 'no 1.1.0 process is left running'
-Write-Host "INFO: GearDot processes right after setup: $(@(Get-Process GearDot -ErrorAction SilentlyContinue).Count)"
+function Get-Old { @(Get-Process GearDot -ErrorAction SilentlyContinue | Where-Object StartTime -lt $upgradeStarted) }
+function Show-Processes([string]$When) {
+    $all = @(Get-Process GearDot -ErrorAction SilentlyContinue)
+    Write-Host "INFO: $When there are $($all.Count) GearDot processes"
+    foreach ($p in $all) {
+        $line = (Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine
+        Write-Host "INFO:   pid $($p.Id) started $($p.StartTime.ToString('HH:mm:ss')) path $($p.Path) command $line"
+    }
+}
+$problem = $null
+Show-Processes 'right after setup'
+if ((Get-Old).Count -gt 0) {
+    Start-Sleep 60
+    Show-Processes '60 seconds later'
+    $problem = if ((Get-Old).Count -gt 0) { '1.1.0 keeps running after 1.2.0 was installed' }
+    else { '1.1.0 took more than 5 seconds to close' }
+    $setupLog = if ($Kind -eq 'exe') { "$env:TEMP\GearDot-Setup.log" } else { "$work\new.log" }
+    Select-String $setupLog -Pattern 'in use|RestartManager|Info 1603|RMFilesInUse|reboot' |
+        Select-Object -First 25 | ForEach-Object { Write-Host "INFO: log: $($_.Line.Trim())" }
+    # What a user would do next: open GearDot from the Start menu.
+    $logLines = @(Get-Content $monitorLog).Count
+    Start-Process $geardot
+    Start-Sleep 15
+    Show-Processes 'after opening GearDot again'
+    Get-Content $monitorLog | Select-Object -Skip $logLines |
+        Where-Object { $_ -match '\[lifecycle\]' } | ForEach-Object { Write-Host "INFO: monitor.log: $_" }
+    $window = Get-Process GearDot -ErrorAction SilentlyContinue | Where-Object MainWindowTitle
+    Write-Host "INFO: a GearDot window is open: $([bool]$window)"
+}
 Assert ((Get-Item $geardot).VersionInfo.FileVersion -like '1.2.0*') 'GearDot.exe is 1.2.0'
 Assert ((Get-FileHash $geardot).Hash -eq $expected) 'GearDot.exe is the published file'
 Assert ((@(Get-Products) -join ',') -eq '1.2.0') 'Windows Installer lists only 1.2.0'
@@ -137,4 +163,5 @@ Assert-Settings 'after 1.2.0 ran'
 $odd = @(Get-ChildItem $data -Filter 'settings*' | Where-Object Name -ne 'settings.json')
 Assert ($odd.Count -eq 0) "no settings file was set aside ($($odd.Name -join ', '))"
 Stop-GearDot
+if ($problem) { throw "FAIL: $problem" }
 Write-Host "PASS: $Kind upgrade with 1.1.0 $State"
