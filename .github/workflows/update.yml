@@ -9,11 +9,11 @@ permissions:
 env:
   GH_TOKEN: ${{ github.token }}
   GALLIUM_DRIVER: llvmpipe
-  OLD_BUILD: 52151924277
-  NEW_BUILD: 52151921712
+  OLD_BUILD: 52152218768
+  NEW_BUILD: 52152216385
 jobs:
   published:
-    name: From 1.1.9 to the published release
+    name: The first 1.2.0, then the new 1.2.0 over it
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -43,9 +43,23 @@ jobs:
           (Start-Process "$data\update\GearDot-Setup-x64.exe" -ArgumentList '/S' -PassThru -Wait).ExitCode
           Show-State 'after the installer'
           Show-Installed
+          "PROGRAM first 1.2.0 $((Get-FileHash "$installed\GearDot.exe").Hash)"
+          # Someone who already has the first 1.2.0 installs the new one over it.
+          gh run download $env:NEW_BUILD -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/new"
+          Expand-Archive "$env:RUNNER_TEMP/new/GearDot-Portable.zip" "$env:RUNNER_TEMP/portable"
+          "PROGRAM expected $((Get-FileHash "$env:RUNNER_TEMP/portable/GearDot.exe").Hash)"
+          "INSTALLER exit $((Start-Process "$env:RUNNER_TEMP\new\GearDot-Setup-x64.exe" -ArgumentList '/S' -PassThru -Wait).ExitCode)"
+          "PROGRAM installed $((Get-FileHash "$installed\GearDot.exe" -ErrorAction SilentlyContinue).Hash)"
+          Get-ChildItem $installed | ForEach-Object { "INSTALLED $($_.Name) $($_.Length)" }
+          Show-Installed
+          Start-Process "$installed\GearDot.exe"
+          Start-Sleep 15
+          Save-Screen again1
+          Press 'About'; Start-Sleep 2; Save-Screen again2
+          Show-State 'after installing the new 1.2.0'
           Show-Logs
   complete:
-    name: From 1.1.9 to 1.3.0, with failures first
+    name: From 1.1.9 to the new 1.2.0, with failures first
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -57,7 +71,7 @@ jobs:
           gh run download $env:NEW_BUILD -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/new"
           . ./common.ps1
           Get-Ready
-          ./fake-github.ps1 -Setup "$env:RUNNER_TEMP\new\GearDot-Setup-x64.exe" -Version 1.3.0
+          ./fake-github.ps1 -Setup "$env:RUNNER_TEMP\new\GearDot-Setup-x64.exe" -Version 1.2.0
           Start-Process "$installed\GearDot.exe"
           Start-Sleep 15
           # A setting that must survive the update.
