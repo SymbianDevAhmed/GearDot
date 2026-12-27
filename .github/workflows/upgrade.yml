@@ -1,0 +1,21 @@
+name: Upgrade from the previous release
+on:
+  push:
+    branches: [diag-upgrade]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [exe, msi]
+        state: [closed, running]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install 1.2.0 over 1.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./upgrade.ps1 -Kind ${{ matrix.kind }} -State ${{ matrix.state }}
