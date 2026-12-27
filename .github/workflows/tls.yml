@@ -1,0 +1,15 @@
+name: Try the GitHub stand-in
+on:
+  push:
+    branches: [diag-update]
+    paths: [.github/workflows/tls.yml]
+jobs:
+  tls:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          Set-Content setup.bin 'installer'
+          ./fake-github.ps1 -Setup setup.bin -Version 1.3.0
+          Get-Content server.log
