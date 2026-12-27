@@ -13,9 +13,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run watch 52006323482 -R $env:GITHUB_REPOSITORY --exit-status --interval 10 | Select-Object -Last 3
+          gh run watch 52119103981 -R $env:GITHUB_REPOSITORY --exit-status --interval 10 | Select-Object -Last 3
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh run download 52006323482 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
+          gh run download 52119103981 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
           Expand-Archive "$env:RUNNER_TEMP/build/GearDot-Portable.zip" "$env:RUNNER_TEMP/window"
           Get-ChildItem "$env:RUNNER_TEMP/window/*.exe" | ForEach-Object { "HASH $((Get-FileHash $_).Hash.ToLower()) $($_.Name)" }
       - name: Scan it with Microsoft Defender
@@ -92,16 +92,14 @@ jobs:
           Press "My device isn't listed…"
           Save-Screen unlisted
           Press 'Cancel'
-          Press 'Device actions'
-          Press 'Send report…'
-          Save-Screen send
-          Press 'Open form'
-          Save-Screen opened
-          # The report opens in the browser. Nothing is submitted.
+          # No such earbuds exist, so the page must say so and monitor.log must say why.
+          Press 'Earbuds'
+          Save-Screen earbuds
+          Press 'Adaptive'
+          Start-Sleep 3
+          Write-Buds
+          Save-Screen noise
           Get-Process GearDot | Where-Object MainWindowTitle | Stop-Process
-          Start-Sleep 20
-          Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | ForEach-Object { "BROWSER $($_.ProcessName) '$($_.MainWindowTitle)'" }
-          Save-Screen form
           "RESUME $([S.N]::NtResumeProcess($first.Handle))"
           Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Stop-Process -ErrorAction SilentlyContinue
           Start-Sleep 2
