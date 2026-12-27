@@ -559,6 +559,10 @@ impl eframe::App for DetailsCard {
         let now = Instant::now();
         if !self.demo && now >= self.next_widget_sync {
             self.sync_widget_settings();
+            // The monitor checks for updates by itself while the window is open.
+            if self.page == Page::About && self.update_request.is_none() {
+                self.update_state = UpdateState::load();
+            }
             self.next_widget_sync = now + Duration::from_secs(1);
         }
         let motion = self.motion.get_or_insert({

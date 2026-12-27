@@ -743,7 +743,7 @@ impl TrayApp {
 
     /// Removes the installer of an update from About, and says once what became of the update.
     fn finish_update(&mut self) {
-        crate::update_check::remove_download();
+        crate::update_check::remove_download_after_start();
         let mut state = UpdateState::load();
         let Some((version, installed)) = state.finish_installing(env!("CARGO_PKG_VERSION")) else {
             return;

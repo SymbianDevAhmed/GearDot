@@ -117,9 +117,22 @@ fn download_folder() -> io::Result<PathBuf> {
     Ok(data_dir()?.join("update"))
 }
 
-/// Removes a downloaded installer. It stays while it still runs; the next start removes it.
-pub fn remove_download() {
-    if let Ok(folder) = download_folder() {
-        let _ = fs::remove_dir_all(folder);
+/// Removes a downloaded installer. Returns false while Windows still has it open.
+pub fn remove_download() -> bool {
+    download_folder().is_ok_and(|folder| !folder.exists() || fs::remove_dir_all(folder).is_ok())
+}
+
+/// Removes the download after a start. The installer opens GearDot just before it closes, so
+/// its own file can be busy for a moment.
+pub fn remove_download_after_start() {
+    if !remove_download() {
+        std::thread::spawn(|| {
+            for _ in 0..30 {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if remove_download() {
+                    return;
+                }
+            }
+        });
     }
 }
