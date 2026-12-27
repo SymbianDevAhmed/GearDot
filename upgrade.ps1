@@ -107,6 +107,8 @@ Assert ((Get-Item $geardot).VersionInfo.FileVersion -like '1.1.0*') 'GearDot.exe
 Assert ((@(Get-Products) -join ',') -eq '1.1.0') 'Windows Installer lists only 1.1.0'
 # The value Settings writes for Start with Windows.
 $startup = "`"$geardot`" --background"
+# A fresh runner may not have the key yet.
+if (-not (Test-Path $runKey)) { New-Item $runKey | Out-Null }
 Set-ItemProperty $runKey -Name WirelessBatteryMonitor -Value $startup
 Start-Monitor '1.1.0'
 if ($State -eq 'closed') { Stop-GearDot }
