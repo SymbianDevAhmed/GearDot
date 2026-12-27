@@ -5,25 +5,27 @@ on:
     paths: [.github/workflows/notice.yml]
 permissions:
   contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GALLIUM_DRIVER: llvmpipe
+  OLD_BUILD: 52147540490
 jobs:
   notice:
     runs-on: windows-latest
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
       - run: |
+          gh run download $env:OLD_BUILD -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/old"
           . ./common.ps1
-          $ErrorActionPreference = 'Continue'
-          ./quiet.ps1
-          Start-Sleep 2
-          $icon = New-Object Windows.Forms.NotifyIcon
-          $icon.Icon = [Drawing.SystemIcons]::Information
-          $icon.Visible = $true
-          $icon.ShowBalloonTip(10000, 'Plain notice', 'From PowerShell', 'Info')
-          foreach ($shot in 1..2) { [Windows.Forms.Application]::DoEvents(); Start-Sleep 2; Save-Screen "plain$shot" }
-          python notice.py
-          # Win+N opens the notification center.
-          Add-Type 'using System; using System.Runtime.InteropServices; public static class K2 { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); }'
-          [K2]::keybd_event(0x5B,0,0,[IntPtr]::Zero); [K2]::keybd_event(0x4E,0,0,[IntPtr]::Zero); [K2]::keybd_event(0x4E,0,2,[IntPtr]::Zero); [K2]::keybd_event(0x5B,0,2,[IntPtr]::Zero)
-          Start-Sleep 3; Save-Screen center
-          exit 0
+          Get-Ready
+          Start-Process "$installed\GearDot.exe"
+          foreach ($try in 1..500) {
+              Start-Sleep -Milliseconds 200
+              if ((Get-Content "$data\update-check.json" -Raw -ErrorAction SilentlyContinue) -match '"notified": "') { break }
+          }
+          foreach ($shot in 1..5) { Start-Sleep 1; Save-Screen "geardot$shot" }
+          'INFO after 5 seconds'; python notice.py
+          Start-Sleep 10; 'INFO after 15 seconds'; python notice.py
+          Start-Sleep 20; 'INFO after 35 seconds'; python notice.py
