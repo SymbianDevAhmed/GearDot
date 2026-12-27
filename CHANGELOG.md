@@ -7,6 +7,7 @@ What the numbers mean: [version numbers](README.md#-version-numbers).
 ### New
 
 - **Update now** in About installs a new version from inside GearDot. It downloads the installer from GitHub, checks it against the checksum GitHub gives for it, closes, installs and opens again. Settings stay. If anything fails, the version you have keeps working. The portable edition still links to the download page.
+- A dot on **About** in the sidebar while a new version is waiting. The Windows notification is shown once and disappears after a few seconds.
 
 ### Changed
 
