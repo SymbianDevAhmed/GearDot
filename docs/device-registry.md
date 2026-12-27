@@ -2,7 +2,7 @@
 
 This page is generated from `assets/devices/catalog.json`. Do not edit it by hand: run `GEARDOT_UPDATE_DOCS=1 cargo test` after changing the catalogue.
 
-The registry holds 215 USB endpoints for 144 models. 1 models are verified on hardware, 1 more are partly verified, 24 are reported working and 118 are unverified.
+The registry holds 220 USB endpoints for 148 models. 1 models are verified on hardware, 1 more are partly verified, 26 are reported working and 120 are unverified.
 
 - **Model code** is shared by every receiver and cable of one model.
 - **Battery** names GearDot's built-in reader. *Shared readers* means the bundled BatteryHub, W.D.B.M or HeadsetControl readers, or Windows, supply the level; see [Device compatibility](device-support.md).
@@ -76,6 +76,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | VXE Dragonfly R1 | `vxe-dragonfly-r1` | `3554:F58A` | `3554:F58C` | Shared readers | Unverified |
 | VXE MAD R | `vxe-mad-r` | `373B:1040`, `373B:104D` | `373B:103F` | GearDot MAD R | Partly verified (2 of 3) |
 | VXE R1 SE+ | `vxe-r1-se` | `3554:F58E`, `373B:1085` | `3554:F58F` | Shared readers | Unverified |
+| Wireless gaming mouse | `wireless-gaming-mouse` | `25A7:FA7C` | `25A7:FA7B` | Shared readers | Unverified |
 | WLMOUSE Beast X | `wlmouse-beast-x` | `36A7:A887` | — | Shared readers | Unverified |
 | WLMOUSE Beast X Max | `wlmouse-beast-x-max` | `36A7:A880` | — | Shared readers | Unverified |
 | WLMOUSE Beast X Mini | `wlmouse-beast-x-mini` | `36A7:A885` | — | Shared readers | Unverified |
@@ -99,6 +100,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | PMO / VIA wireless keyboard | `pmo-via-wireless-keyboard` | `36B0:3002` | — | Shared readers | Reported |
 | PMO Hub keyboard | `pmo-hub-keyboard` | — | `36B0:3004`, `36B0:3009`, `36B0:3012`, `36B0:302B` | Shared readers | Unverified |
 | SONiX wireless keyboard | `sonix-wireless-keyboard` | `0C45:FDFD`, `0C45:FEFC`, `0C45:FEFE` | — | Shared readers | Unverified |
+| Tezarre TK63 / Keycool KC-84 | `tezarre-tk63-keycool-kc-84` | `25A7:FA17` | — | Shared readers | Reported |
 
 ## Mice and keyboards on shared receivers
 
@@ -157,6 +159,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | Razer BlackShark V3 | `razer-blackshark-v3` | `1532:057A` | `1532:0579` | Shared readers | Unverified |
 | Razer BlackShark V3 X | `razer-blackshark-v3-x` | `1532:057D` | `1532:057C` | Shared readers | Unverified |
 | Razer Nari | `razer-nari` | `1532:051C` | — | Shared readers | Unverified |
+| RIG WX1 | `rig-wx1` | `047F:C05F` | — | Shared readers | Unverified |
 | ROCCAT Syn Max Air | `roccat-syn-max-air` | `1E7D:3A3F` | — | Shared readers | Unverified |
 | Sony Gold Wireless | `sony-gold-wireless` | `12BA:0035` | — | Shared readers | Unverified |
 | Sony INZONE Buds | `sony-inzone-buds` | `054C:0EC2` | — | Shared readers | Unverified |
@@ -173,6 +176,7 @@ Bluetooth devices are identified by radio identity and are not listed here.
 | 8BitDo Ultimate 2 Wireless | `8bitdo-ultimate-2-wireless` | `2DC8:310B` | — | Shared readers | Reported |
 | DualSense | `dualsense` | — | `054C:0CE6` | GearDot DualSense USB | Unverified |
 | DualSense Edge | `dualsense-edge` | — | `054C:0DF2` | GearDot DualSense USB | Unverified |
+| GameSir Cyclone 2 | `gamesir-cyclone-2` | — | `3537:100B` | Shared readers | Reported |
 | GameSir G7 Pro 8K PC | `gamesir-g7-pro-8k-pc` | `3537:10C6` | `3537:10C5` | Shared readers | Reported |
 | GameSir Nova family | `gamesir-nova-family` | `3537:1098` | — | Shared readers | Unverified |
 | NVIDIA SHIELD Controller | `nvidia-shield-controller` | — | `0955:7210`, `0955:7214` | Shared readers | Unverified |

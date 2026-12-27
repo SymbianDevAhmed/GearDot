@@ -134,7 +134,12 @@ pub(super) fn connected_headsets() -> windows::core::Result<Vec<InputPeripheral>
             continue;
         }
         let name = match profile {
-            Some(profile) if generic_audio_name(&lower_name) => profile.name.clone(),
+            Some(profile)
+                if generic_audio_name(&lower_name)
+                    || lower_name.contains(&profile.name.to_lowercase()) =>
+            {
+                profile.name.clone()
+            }
             _ => name,
         };
         let name = if b780 && status == InputStatus::WiredOnly {

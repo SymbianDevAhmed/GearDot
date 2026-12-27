@@ -27,6 +27,19 @@ pub fn read(kind: DeviceKind) -> Result<BatteryReading, BatteryError> {
     })
 }
 
+/// Keeps the Windows Runtime loaded for as long as this process runs.
+///
+/// Each scan runs on its own thread and leaves COM at the end. When no other thread uses COM,
+/// Windows then unloads its libraries, but the `windows` crate still holds pointers into them, so
+/// the next scan crashed: <https://github.com/microsoft/windows-rs/issues/1169>.
+pub fn keep_runtime_loaded() {
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    KEPT.call_once(|| {
+        // Never released, on purpose: Windows cleans up when the process ends.
+        let _ = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() };
+    });
+}
+
 pub struct InputScan {
     pub devices: Vec<crate::preferences::InputPeripheral>,
     pub hid_error: Option<String>,
@@ -37,9 +50,10 @@ pub struct InputScan {
 pub fn connected_inputs() -> InputScan {
     use crate::preferences::{InputKind, InputPeripheral, InputStatus};
     use crate::usb_inventory::{collapse_interfaces, physical_bus, UsbInterface};
-    use hidapi::{BusType, HidApi};
+    use hidapi::HidApi;
     use windows_sys::Win32::UI::Input::XboxController::*;
 
+    keep_runtime_loaded();
     let (mut devices, audio_error) = match audio::connected_headsets() {
         Ok(headsets) => (headsets, None),
         Err(error) => (Vec::new(), Some(error.to_string())),
@@ -122,12 +136,7 @@ pub fn connected_inputs() -> InputScan {
             .into_iter()
             .flat_map(ancestors)
             .collect();
-        let hid_bus = match device.bus_type() {
-            BusType::Usb => Connection::Usb,
-            BusType::Bluetooth => Connection::Bluetooth,
-            _ => Connection::Unknown,
-        };
-        let bus = physical_bus(hid_bus, nodes.iter().map(|(_, id)| id.as_str()));
+        let bus = physical_bus(hid_bus(device), nodes.iter().map(|(_, id)| id.as_str()));
         // Connected Bluetooth devices are enumerated independently by radio identity.
         if bus == Connection::Bluetooth {
             continue;
@@ -144,9 +153,25 @@ pub fn connected_inputs() -> InputScan {
         if matches!(reader, Reader::G435 | Reader::MadR) {
             continue;
         }
-        let usb = nodes
-            .iter()
-            .find(|(_, id)| id.starts_with(r"usb\vid_") && !id.contains("&mi_"));
+        // A laptop's own touchpad and keyboard have no battery to show. Keep the built-in controller
+        // of a handheld console, and known models, in case a PC wrongly calls a USB port internal.
+        if kind != InputKind::Gamepad
+            && profile.is_none()
+            && nodes
+                .first()
+                .and_then(|(node, _)| container_bytes(*node))
+                .is_some_and(|bytes| crate::preferences::is_computer_container(&bytes))
+        {
+            continue;
+        }
+        let own_nodes =
+            crate::usb_inventory::own_node_count(nodes.iter().map(|(_, id)| id.as_str()));
+        let own_nodes = &nodes[..own_nodes];
+        let whole_device = |id: &String| id.starts_with(r"usb\vid_") && !id.contains("&mi_");
+        let usb = own_nodes
+            .last()
+            .filter(|(_, id)| whole_device(id))
+            .or_else(|| nodes.iter().find(|(_, id)| whole_device(id)));
         if usb.as_ref().is_some_and(|(_, id)| {
             let audio_id = crate::preferences::local_id("audio-", id.as_bytes());
             devices.iter().any(|device| device.id == audio_id)
@@ -161,9 +186,8 @@ pub fn connected_inputs() -> InputScan {
             .or(bus_name.as_deref())
             .or(product_name);
         let profile = profile.filter(|profile| profile.matches_kind(kind));
-        let windows_names: Vec<String> = nodes
+        let windows_names: Vec<String> = own_nodes
             .iter()
-            .take_while(|(_, id)| id.starts_with(r"hid\") || id.starts_with(r"usb\vid_"))
             .flat_map(|(node, _)| {
                 [
                     node_string(*node, &DEVPKEY_Device_FriendlyName),
@@ -197,6 +221,7 @@ pub fn connected_inputs() -> InputScan {
             catalog: profile.map(|profile| profile.name.as_str()),
             confirmed: tac75_name,
             fallback,
+            vid: ids.0,
         });
         let names = [
             Some(name),
@@ -261,6 +286,7 @@ pub fn connected_inputs() -> InputScan {
             kind,
             name: name.chars().take(100).collect(),
             product_name: profile.is_some() || product_name.is_some(),
+            catalogued: profile.is_some_and(|profile| profile.kind == kind),
             usb_ids: Some(ids),
             battery,
             receiver,
@@ -285,11 +311,14 @@ pub fn connected_inputs() -> InputScan {
             } else if controller.connection() == Connection::Unknown {
                 controller.connection_override = Some(Connection::Usb);
             }
-            let hid_id = crate::preferences::local_id(
-                "hid-",
-                format!("{identity}:{:?}", InputKind::Gamepad).as_bytes(),
-            );
-            inputs.retain(|input| input.id != hid_id);
+            // The pad's keyboard or mouse interface may stand for the same USB device.
+            inputs.retain(|input| {
+                input.id
+                    != crate::preferences::local_id(
+                        "hid-",
+                        format!("{identity}:{:?}", input.kind).as_bytes(),
+                    )
+            });
         }
     }
     devices.extend(inputs);
@@ -349,6 +378,82 @@ fn raw_controller_names() -> std::collections::BTreeMap<(u16, u16), Option<Strin
             .or_insert_with(|| Some(name.to_owned()));
     }
     names
+}
+
+/// Every connected USB device with a HID interface, including those GearDot does not show, for a
+/// report about a missing device. Bluetooth devices are left out: their owners name them.
+pub fn usb_devices() -> Result<Vec<crate::diagnostics::UsbDevice>, String> {
+    let api = hidapi::HidApi::new().map_err(|error| error.to_string())?;
+    let mut devices = std::collections::BTreeMap::new();
+    for device in api.device_list() {
+        if !matches!(device.bus_type(), hidapi::BusType::Usb) {
+            continue;
+        }
+        let ids = (device.vendor_id(), device.product_id());
+        let entry = devices
+            .entry(ids)
+            .or_insert_with(|| crate::diagnostics::UsbDevice {
+                ids,
+                ..Default::default()
+            });
+        if entry.name.is_none() {
+            entry.name = device
+                .product_string()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+        }
+        let usage = (device.usage_page(), device.usage());
+        if !entry.usages.contains(&usage) {
+            entry.usages.push(usage);
+        }
+    }
+    Ok(devices.into_values().collect())
+}
+
+/// The physical units behind each USB ID of the connected Bluetooth HID devices. An ID that is also
+/// in use over USB is left out: a reading that names only the ID could then be of either device.
+pub fn bluetooth_units() -> std::collections::BTreeMap<(u16, u16), Vec<String>> {
+    let Ok(api) = hidapi::HidApi::new() else {
+        return Default::default();
+    };
+    let mut units = std::collections::BTreeMap::<_, Vec<String>>::new();
+    let mut unclear = std::collections::BTreeSet::new();
+    for device in api.device_list() {
+        let ids = (device.vendor_id(), device.product_id());
+        let path = device.path().to_string_lossy().to_ascii_lowercase();
+        let nodes: Vec<_> = hid_instance_id(&path)
+            .as_deref()
+            .into_iter()
+            .flat_map(ancestors)
+            .collect();
+        let bus = crate::usb_inventory::physical_bus(
+            hid_bus(device),
+            nodes.iter().map(|(_, id)| id.as_str()),
+        );
+        let unit = nodes
+            .first()
+            .filter(|_| bus == Connection::Bluetooth)
+            .and_then(|(node, _)| container_key(*node));
+        let Some(unit) = unit else {
+            unclear.insert(ids);
+            continue;
+        };
+        let units = units.entry(ids).or_default();
+        if !units.contains(&unit) {
+            units.push(unit);
+        }
+    }
+    units.retain(|ids, _| !unclear.contains(ids));
+    units
+}
+
+fn hid_bus(device: &hidapi::DeviceInfo) -> Connection {
+    match device.bus_type() {
+        hidapi::BusType::Usb => Connection::Usb,
+        hidapi::BusType::Bluetooth => Connection::Bluetooth,
+        _ => Connection::Unknown,
+    }
 }
 
 fn hid_instance_id(path: &str) -> Option<String> {
@@ -444,6 +549,10 @@ fn container_identity(path: &str) -> Option<String> {
 }
 
 fn container_key(node: u32) -> Option<String> {
+    crate::preferences::device_container_key(&container_bytes(node)?)
+}
+
+fn container_bytes(node: u32) -> Option<[u8; 16]> {
     let mut bytes = [0u8; 16];
     let mut length = bytes.len() as u32;
     let mut kind = 0;
@@ -457,8 +566,16 @@ fn container_key(node: u32) -> Option<String> {
             0,
         )
     };
-    if result != CR_SUCCESS || kind != DEVPROP_TYPE_GUID || length != 16 {
-        return None;
+    (result == CR_SUCCESS && kind == DEVPROP_TYPE_GUID && length == 16).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Alone in its process this crashed on the second scan on PCs where nothing else uses COM.
+    #[test]
+    fn scans_can_be_repeated_on_new_threads() {
+        for _ in 0..3 {
+            std::thread::spawn(super::connected_inputs).join().unwrap();
+        }
     }
-    crate::preferences::device_container_key(&bytes)
 }

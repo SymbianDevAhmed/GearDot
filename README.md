@@ -53,11 +53,11 @@ Screenshots are from GearDot 1.1.0. Available readings and controls vary with th
 - **Devices and earbuds.** View battery and connection status, pin devices and see separate left, right and case levels when reported.
 - **Taskbar and edge slider.** Keep battery readings visible on the taskbar, with one icon per device type, or in an optional slider at the screen edge. Configure each display independently.
 - **Time left and alerts.** See the time left or the time until full on each card, get low-battery alerts, and mute them for an hour from the right-click menu. Battery history stays on your PC.
-- **Profiles and diagnostics.** Rename, pin and hide devices, link one device's two connections, report a device on GitHub in one click, and calibrate readings for compatible devices.
+- **Profiles and diagnostics.** Rename, pin and hide devices, link one device's two connections, send a filled-in report about a device, and calibrate readings for compatible devices.
 
 **First use:** Open **Devices** from the GearDot icon near the clock. Pin a peripheral to keep it at the top, or open **Earbuds** for left, right and case levels. Right-click the icon or the taskbar indicator for quick options such as **Mute alerts**. Settings save as soon as you change them; point at an ⓘ to see what a setting does.
 
-If a device is missing or its reading looks wrong, rescan in **Diagnostics**, then copy the report with the device model and connection type. The [user guide](docs/user-guide.md) covers settings, calibration, backups and troubleshooting.
+If a device is missing, connect it and choose **My device isn't listed…** in Devices. If its reading looks wrong, choose **Send report…** in its menu. The [user guide](docs/user-guide.md) covers settings, calibration, backups and troubleshooting.
 
 ---
 
@@ -65,11 +65,11 @@ If a device is missing or its reading looks wrong, rescan in **Diagnostics**, th
 
 GearDot reads compatible mice, keyboards, headsets, earbuds and controllers over USB, wireless receivers or Bluetooth. Battery readings depend on the model and connection. A reading prefixed with `~` is an estimate based on device data.
 
-**Experimental earbud noise controls** are available for Huawei FreeBuds 6i, Pro 4 and Pro 5. The Pro 4 and Pro 5 implementations still need direct verification on Windows.
+**Experimental earbud noise controls** are available for Huawei FreeBuds 6i, Pro 4 and Pro 5, and for Samsung Galaxy Buds2, Buds2 Pro, Buds FE, Buds3, Buds3 FE, Buds3 Pro, Buds4 and Buds4 Pro. FreeBuds 6i and Buds3 Pro have been confirmed with GearDot so far; the others still need direct verification on Windows.
 
 - [Device compatibility](docs/device-support.md)
 - [Device registry](docs/device-registry.md): every catalogued USB ID with its verification status
-- [Report a device](../../issues/new?template=device-report.yml)
+- Report a device: [with the form](https://docs.google.com/forms/d/e/1FAIpQLSdIEZWjJ_rYy5hBWz_jQ4XjDXOyW87xjW5zNgtkze037EfXrw/viewform) (no GitHub account needed) or [on GitHub](../../issues/new?template=device-report.yml)
 - [Earbud battery and control support](docs/earbud-support.md)
 - [Device reference audit](docs/device-reference-audit.md)
 

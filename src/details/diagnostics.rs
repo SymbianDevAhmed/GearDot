@@ -34,7 +34,7 @@ impl DetailsCard {
                 ),
                 (
                     "Copy report",
-                    "Copy a diagnostic report to paste in a GitHub issue.",
+                    "Copy a diagnostic report of the detected devices.",
                     true,
                 ),
                 (

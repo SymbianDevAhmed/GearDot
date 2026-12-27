@@ -221,6 +221,10 @@ void PollCorsair(PollContext& ctx) {
                 s.percent = Clamp100((int)(level + 5) / 10);
                 unsigned charge = 0;
                 if (b.Get(target, 0x10, charge)) s.charging = charge == 1 || charge == 3;
+                if (target == 0x08) {  // GearDot: finds the Bluetooth device behind these IDs
+                    s.vid = vid;
+                    s.gearDotPid = pid;
+                }
                 ctx.out.push_back(s);
                 any = true;
             }

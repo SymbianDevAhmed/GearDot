@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use std::time::{Duration, Instant};
 use wireless_battery_monitor::{
     battery::{Connection, DeviceKind},
-    diagnostics::Log,
+    diagnostics::{Log, UsbDevice},
     edge_motion::{detail_progress, EdgeMotion},
     palette::{Palette, Rgb, VisualTheme},
     preferences::{
@@ -29,6 +29,7 @@ mod diagnostics;
 mod displays;
 mod earbuds;
 mod overview;
+mod report;
 mod settings;
 mod widgets;
 
@@ -98,6 +99,7 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         pending_scan: None,
         earbud_request: None,
         earbud_modes: Default::default(),
+        earbud_check: None,
         hid_discovery: HidDiscovery::load(),
         next_widget_sync: Instant::now(),
         notifier: None,
@@ -119,7 +121,9 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         rename_device: None,
         link_dialog: None,
         history_dialog: None,
+        report_dialog: None,
         update_request: None,
+        unlisted_request: None,
         update_state: UpdateState::load(),
         update_feedback: None,
         forecast_history: None,
@@ -167,6 +171,7 @@ struct DetailsCard {
     rename_device: Option<(ProfileKey, String)>,
     link_dialog: LinkDialog,
     history_dialog: Option<(String, Vec<crate::history::Sample>)>,
+    report_dialog: Option<wireless_battery_monitor::diagnostics::ReportDraft>,
     original: Settings,
     settings: Settings,
     messages: [Feedback; Page::About as usize + 1],
@@ -174,7 +179,12 @@ struct DetailsCard {
     export_feedback: Feedback,
     pending_scan: Option<(String, Instant)>,
     earbud_request: EarbudRequest,
-    earbud_modes: std::collections::BTreeMap<String, EarbudAction>,
+    earbud_modes: std::collections::BTreeMap<String, earbuds::NoiseMode>,
+    /// The running background read of one pair's noise mode, and its worker's reply.
+    earbud_check: Option<(
+        String,
+        std::sync::mpsc::Receiver<std::io::Result<Option<EarbudAction>>>,
+    )>,
     hid_discovery: HidDiscovery,
     next_widget_sync: Instant,
     notifier: Option<runtime::Notifier>,
@@ -194,6 +204,8 @@ struct DetailsCard {
     edge_preview_device: Option<(usize, Instant)>,
     /// A running "Check now" request in Settings.
     update_request: Option<std::sync::mpsc::Receiver<std::io::Result<UpdateState>>>,
+    /// USB devices being listed for a report about a device GearDot does not show.
+    unlisted_request: Option<std::sync::mpsc::Receiver<Result<Vec<UsbDevice>, String>>>,
     update_state: UpdateState,
     update_feedback: Feedback,
     /// Battery history for card forecasts, reloaded at most once a minute.
@@ -563,6 +575,7 @@ impl eframe::App for DetailsCard {
             && self.rename_device.is_none()
             && self.link_dialog.is_none()
             && self.history_dialog.is_none()
+            && self.report_dialog.is_none()
             && !self.confirm_defaults
             && ctx.input(|input| input.key_pressed(egui::Key::Escape))
         {
@@ -787,6 +800,7 @@ impl eframe::App for DetailsCard {
         self.show_rename_device(ctx);
         self.show_link_dialog(ctx);
         self.show_history_dialog(ctx);
+        self.show_report_dialog(ctx);
         self.confirm_restore_defaults(ctx);
         // Settings save as soon as they change; a slider saves once it is released.
         if self.settings != self.original

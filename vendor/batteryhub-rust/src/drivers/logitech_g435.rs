@@ -370,7 +370,7 @@ fn acb_read(c: &HidColl) -> Option<Option<i32>> {
 // microphone count (a voice call with the mic live must not be cut either).
 
 /// True while any of the G435 dongle's audio endpoints (playback or microphone) carries a signal.
-fn audio_busy() -> bool {
+pub fn audio_busy() -> bool {
     // Meters need COM. Poll threads are in the MTA; CoInitializeEx keeps this correct on any
     // thread (S_FALSE for an apartment already up still balances one CoUninitialize).
     unsafe {
@@ -481,7 +481,7 @@ struct LastAcb {
 
 static LAST_ACB: Mutex<Option<LastAcb>> = Mutex::new(None);
 
-fn poll_acb(ctx: &mut PollContext) {
+pub fn poll_acb(ctx: &mut PollContext) {
     if ctx.is_claimed(VID, PID_ACB) || crate::device::is_ignored(VID, PID_ACB) {
         return;
     }

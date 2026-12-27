@@ -56,14 +56,14 @@ body:
     id: version
     attributes:
       label: GearDot version
-      placeholder: 1.0.0
+      description: In GearDot, open Settings and scroll to About.
     validations:
       required: true
   - type: textarea
     id: diagnostics
     attributes:
       label: Diagnostic report
-      description: In GearDot, open Diagnostics and choose "Copy diagnostic report" for this device, then paste it here.
+      description: "In GearDot, choose Send report… in the device's menu, or My device isn't listed… under your devices, and this is filled in for you."
       render: text
     validations:
       required: true

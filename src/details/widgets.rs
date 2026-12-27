@@ -577,6 +577,7 @@ pub(super) fn device_glyph(
     }
 }
 
+/// One noise mode. Only the symbol of the selected mode lights up, so the three tiles stay alike.
 pub(super) fn noise_mode_button(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -584,10 +585,8 @@ pub(super) fn noise_mode_button(
     label: &str,
     selected: bool,
 ) -> egui::Response {
-    let response = ui.add_sized(
-        Vec2::new(ui.available_width(), 64.0),
-        egui::Button::new("").frame(false).selected(selected),
-    );
+    let size = Vec2::new(ui.available_width(), 66.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -597,84 +596,92 @@ pub(super) fn noise_mode_button(
         )
     });
 
-    let rect = response.rect;
     let painter = ui.painter();
     let accent = colour(palette.accent);
-    let emphasis = selected || response.hovered() || response.has_focus();
-    let surface = colour(if emphasis {
-        palette.selection
-    } else {
-        palette.background
-    });
-    let text = colour(if emphasis {
+    let text = colour(if response.hovered() || response.has_focus() {
         palette.text
     } else {
         palette.muted
     });
-    painter.rect_filled(rect, 9, surface);
-    painter.rect_stroke(
+    let outline = colour(if response.has_focus() {
+        palette.accent
+    } else if response.hovered() {
+        palette.muted
+    } else {
+        palette.border
+    });
+    painter.rect(
         rect,
         9,
-        Stroke::new(
-            if selected { 1.5_f32 } else { 1.0_f32 },
-            if selected || response.has_focus() {
-                accent
-            } else {
-                colour(palette.border)
-            },
-        ),
+        colour(palette.background),
+        Stroke::new(1.0_f32, outline),
         egui::StrokeKind::Inside,
     );
 
-    let center = Pos2::new(rect.center().x, rect.top() + 19.0);
-    painter.circle_filled(
-        center,
-        11.0,
-        if selected {
-            accent
-        } else {
-            colour(palette.surface)
-        },
-    );
-    let glyph = if selected {
-        colour(palette.background)
+    let center = Pos2::new(rect.center().x, rect.top() + 22.0);
+    let (disc, glyph) = if selected {
+        // A soft glow: each larger circle adds a little less light towards the edge.
+        for step in 1..=8 {
+            let radius = 12.5 + step as f32 * 0.8;
+            painter.circle_filled(center, radius, accent.gamma_multiply(0.045));
+        }
+        (accent, colour(palette.background))
     } else {
-        text
+        (colour(palette.surface), text)
     };
-    let stroke = Stroke::new(1.4_f32, glyph);
+    painter.circle_filled(center, 12.5, disc);
+    // One earbud inside a ring, as in the Huawei app: solid blocks sound, dotted lets it in.
+    let ring = 7.6;
+    painter.circle_filled(center + Vec2::new(0.9, -1.5), 2.5, glyph);
+    painter.line_segment(
+        [
+            center + Vec2::new(-0.8, -1.5),
+            center + Vec2::new(-0.8, 4.2),
+        ],
+        Stroke::new(1.8_f32, glyph),
+    );
+    let dots = |indices: std::ops::Range<u8>| {
+        for dot in indices {
+            let angle = f32::from(dot) * std::f32::consts::TAU / 14.0;
+            painter.circle_filled(
+                center + Vec2::new(angle.cos(), angle.sin()) * ring,
+                0.8,
+                glyph,
+            );
+        }
+    };
     match mode {
-        EarbudAction::Off => {
-            painter.circle_stroke(center, 5.4, stroke);
-            let diagonal = Vec2::splat(3.8);
-            painter.line_segment([center - diagonal, center + diagonal], stroke);
+        EarbudAction::Transparency => dots(0..14),
+        // Half open, half closed: the earbuds choose between the two.
+        EarbudAction::Adaptive => {
+            dots(1..7);
+            let arc = (0..=16)
+                .map(|step| {
+                    let angle = std::f32::consts::PI * (1.0 + step as f32 / 16.0);
+                    center + Vec2::new(angle.cos(), angle.sin()) * ring
+                })
+                .collect();
+            painter.line(arc, Stroke::new(1.4_f32, glyph));
         }
-        EarbudAction::Transparency => {
-            painter.circle_filled(center, 1.7, glyph);
-            for spoke in 0..8 {
-                let angle = spoke as f32 * std::f32::consts::TAU / 8.0;
-                let direction = Vec2::new(angle.cos(), angle.sin());
-                painter.line_segment([center + direction * 4.4, center + direction * 6.2], stroke);
-            }
+        _ => {
+            painter.circle_stroke(center, ring, Stroke::new(1.4_f32, glyph));
         }
-        EarbudAction::NoiseCancelling => {
-            painter.circle_stroke(center, 6.0, stroke);
-            painter.circle_stroke(center, 3.0, stroke);
-        }
-        _ => {}
+    }
+    if mode == EarbudAction::Off {
+        let diagonal = Vec2::splat(6.6);
+        let gap = Vec2::new(0.9, -0.9);
+        let line = [center - diagonal, center + diagonal];
+        painter.line_segment(line.map(|end| end + gap), Stroke::new(1.6_f32, disc));
+        painter.line_segment(line, Stroke::new(1.5_f32, glyph));
     }
 
-    let style = if selected {
-        heading_family()
-    } else {
-        egui::FontFamily::Proportional
-    };
     let label = painter.layout(
         label.to_owned(),
-        egui::FontId::new(CAPTION_SIZE, style),
+        egui::FontId::proportional(CAPTION_SIZE),
         text,
         (rect.width() - 8.0).max(1.0),
     );
-    let label_center = Pos2::new(rect.center().x, rect.top() + 46.0);
+    let label_center = Pos2::new(rect.center().x, rect.top() + 51.0);
     painter.galley(label_center - label.size() / 2.0, label, text);
     response
 }
@@ -770,7 +777,7 @@ pub(super) enum CardAction {
     SetPinned(bool),
     Rename,
     CopyReport,
-    ReportOnGitHub,
+    SendReport,
     Link,
     Unlink,
     History,
@@ -1022,13 +1029,13 @@ pub(super) fn draw_device_card(
                                                 ui.close_menu();
                                             }
                                             if ui
-                                                .button("Report on GitHub…")
+                                                .button("Send report…")
                                                 .on_hover_text(
-                                                    "Opens a filled-in device report in your browser",
+                                                    "Shows this device's report, for you to check before you send it.",
                                                 )
                                                 .clicked()
                                             {
-                                                action = Some(CardAction::ReportOnGitHub);
+                                                action = Some(CardAction::SendReport);
                                                 ui.close_menu();
                                             }
                                             let link_action = if linked {
@@ -1143,6 +1150,31 @@ mod tests {
         });
         harness.run();
         harness
+    }
+
+    #[test]
+    fn the_selected_noise_mode_is_reported_and_another_can_be_clicked() {
+        let modes = NoiseControl::for_model("Galaxy Buds3 Pro").modes();
+        let clicked = std::rc::Rc::new(std::cell::Cell::new(None));
+        let seen = clicked.clone();
+        let mut harness = Harness::new_ui(move |ui| {
+            for (mode, label) in modes {
+                let mode = *mode;
+                let selected = mode == EarbudAction::Transparency;
+                let palette = Palette::for_theme(false);
+                if noise_mode_button(ui, palette, mode, label, selected).clicked() {
+                    seen.set(Some(mode));
+                }
+            }
+        });
+        harness.run();
+        for (mode, label) in modes {
+            let on = harness.get_by_label(label).toggled() == Some(egui::accesskit::Toggled::True);
+            assert_eq!(on, *mode == EarbudAction::Transparency, "{label}");
+        }
+        harness.get_by_label("Off").click();
+        harness.run();
+        assert_eq!(clicked.get(), Some(EarbudAction::Off));
     }
 
     #[test]

@@ -275,6 +275,12 @@ pub fn device_container_key(bytes: &[u8; 16]) -> Option<String> {
         .then(|| local_id("unit-", bytes))
 }
 
+/// The container Windows gives to the computer itself and to the devices built into it, such as a
+/// laptop's own touchpad: {00000000-0000-0000-ffff-ffffffffffff}.
+pub fn is_computer_container(bytes: &[u8; 16]) -> bool {
+    bytes[..8] == [0; 8] && bytes[8..] == [0xff; 8]
+}
+
 /// Accept a Windows GUID emitted by a reader and encode it like a native GUID property.
 pub fn device_container_from_guid(guid: &str) -> Option<String> {
     let guid = guid.trim_matches(['{', '}']);
@@ -400,6 +406,8 @@ pub struct Settings {
     pub independent_displays: bool,
     pub display_settings: std::collections::BTreeMap<String, DisplaySettings>,
     pub controller_vibration: bool,
+    /// Read the older Logitech G435 receiver, which stops its sound for a second or two.
+    pub read_older_g435: bool,
     pub connection_icons: bool,
     pub taskbar_background: bool,
     pub taskbar_mode: TaskbarMode,
@@ -460,6 +468,7 @@ impl Default for Settings {
             independent_displays: false,
             display_settings: Default::default(),
             controller_vibration: false,
+            read_older_g435: false,
             connection_icons: false,
             taskbar_background: false,
             taskbar_mode: TaskbarMode::Standard,
@@ -1293,6 +1302,14 @@ impl EarbudBatteries {
             .collect::<Vec<_>>()
             .join(" · ")
     }
+
+    /// Whether the level of the pair comes from a part that is known here. While neither side
+    /// answers, that can be the level of the case.
+    pub fn explain(self, level: u8) -> bool {
+        self.left.is_some()
+            || self.right.is_some()
+            || self.case.is_some_and(|case| case.percent == level)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1332,6 +1349,23 @@ impl InputPeripheral {
             && self.usb_ids == previous.usb_ids
             && self.status != InputStatus::WiredOnly
             && !self.id.starts_with("xinput-")
+    }
+
+    /// Keeps the left and right levels for up to a minute when one scan gets no answer from the
+    /// earbuds, so the card does not jump between their level and the rounded one from Windows.
+    pub fn keep_earbud_levels(&mut self, previous: &Self, now: u64) {
+        let Some(level) = previous.battery.filter(|level| {
+            !level.stale && !level.estimated && now.saturating_sub(level.checked_at) <= 60
+        }) else {
+            return;
+        };
+        let has_bud = previous
+            .earbuds
+            .is_some_and(|parts| parts.left.is_some() || parts.right.is_some());
+        if has_bud && self.earbuds.is_none() && self.battery.is_some() {
+            self.earbuds = previous.earbuds;
+            self.battery = Some(level);
+        }
     }
 
     pub fn connection(&self) -> Connection {
@@ -1476,7 +1510,7 @@ impl LiveSnapshot {
         })
     }
 
-    fn bluetooth_devices(&self, now: u64) -> impl Iterator<Item = &BluetoothReading> {
+    pub(crate) fn bluetooth_devices(&self, now: u64) -> impl Iterator<Item = &BluetoothReading> {
         self.bluetooth
             .iter()
             .enumerate()
@@ -1694,6 +1728,31 @@ impl LiveSnapshot {
         }
         input.profile_id()
     }
+
+    /// The profile of the one visible Bluetooth device whose name matches, for an action chosen
+    /// without picking a device. None when several match.
+    pub fn only_bluetooth_device(
+        &self,
+        settings: &Settings,
+        now: u64,
+        matches: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let native = self
+            .connected_bluetooth(now)
+            .filter(|reading| matches(&reading.name))
+            .map(|reading| self.bluetooth_profile_id(reading, now, settings));
+        let inputs = self
+            .preferred_inputs(now)
+            .filter(|input| input.connection() == Connection::Bluetooth && matches(&input.name))
+            .map(|input| self.input_profile_id(input, now, settings));
+        let mut found: std::collections::BTreeSet<_> = native
+            .chain(inputs)
+            .filter(|id| settings.profile_visible(id))
+            .map(|id| settings.linked_profile(&id).to_owned())
+            .collect();
+        found.pop_first().filter(|_| found.is_empty())
+    }
+
     pub fn connected_inputs(&self, now: u64) -> &[InputPeripheral] {
         if self.inputs_checked_at != 0 && now.saturating_sub(self.inputs_checked_at) <= 90 {
             &self.input_peripherals
@@ -1788,6 +1847,7 @@ impl AlertTracker {
         }
         None
     }
+
     pub fn observe_coarse(&mut self, status: InputStatus, profile: DeviceProfile) -> Option<Alert> {
         match status {
             InputStatus::Empty | InputStatus::Low => self.observe_telemetry(0, None, true, profile),
@@ -1801,6 +1861,37 @@ impl AlertTracker {
 
     pub fn disconnected(&mut self) {
         self.charge_seen = false;
+    }
+}
+
+/// Low battery alerts for each side of a pair of earbuds and for its case. People who wear one side
+/// at a time drain the sides apart, so one side's alert must not use up the other's.
+#[derive(Default)]
+pub struct EarbudAlerts([AlertTracker; 3]);
+
+impl EarbudAlerts {
+    /// The parts that have just become low, such as "right earbud 15%".
+    pub fn observe(&mut self, parts: EarbudBatteries, profile: DeviceProfile) -> Vec<String> {
+        [
+            ("left earbud", parts.left),
+            ("right earbud", parts.right),
+            ("charging case", parts.case),
+        ]
+        .into_iter()
+        .zip(&mut self.0)
+        .filter_map(|((name, part), tracker)| {
+            // Zero can also mean that the level is not known.
+            let part = part.filter(|part| part.percent != 0)?;
+            let alert = tracker.observe_telemetry(
+                part.percent,
+                Some(part.charging),
+                part.estimated,
+                profile,
+            );
+            let about = if part.estimated { "~" } else { "" };
+            (alert == Some(Alert::Low)).then(|| format!("{name} {about}{}%", part.percent))
+        })
+        .collect()
     }
 }
 
@@ -2114,6 +2205,97 @@ mod tests {
         assert_eq!(tracker.observe(mouse(100, true), &s), None);
     }
     #[test]
+    fn earbud_alerts_name_the_part_that_became_low() {
+        let profile = Settings::default().default_profile();
+        let part = PartBattery::from_report;
+        let mut alerts = EarbudAlerts::default();
+        let mut low = |left, right, case| {
+            let parts = EarbudBatteries { left, right, case };
+            alerts.observe(parts, profile).join(", ")
+        };
+        assert_eq!(low(part(21, false), part(60, false), part(80, false)), "");
+        assert_eq!(
+            low(part(20, false), part(60, false), part(80, false)),
+            "left earbud 20%"
+        );
+        assert_eq!(low(part(19, false), part(60, false), part(80, false)), "");
+        // The left side charges in the case while the right one is worn, down to its own alert.
+        assert_eq!(low(part(30, true), part(22, false), part(75, false)), "");
+        assert_eq!(
+            low(None, part(20, false), part(20, false)),
+            "right earbud 20%, charging case 20%"
+        );
+        // Back from the case and low again.
+        assert_eq!(
+            low(part(18, false), part(15, false), part(12, false)),
+            "left earbud 18%"
+        );
+    }
+
+    #[test]
+    fn a_nearly_empty_case_alerts_once_until_it_is_charged() {
+        let profile = Settings::default().default_profile();
+        let mut alerts = EarbudAlerts::default();
+        let mut low = |percent, charging, profile| {
+            let case = PartBattery::from_report(percent, charging);
+            let parts = EarbudBatteries {
+                case,
+                ..Default::default()
+            };
+            !alerts.observe(parts, profile).is_empty()
+        };
+        // Earbuds can send zero for a case they have not heard from.
+        assert!(!low(0, false, profile));
+        assert!(low(20, false, profile));
+        assert!(!low(12, false, profile));
+        // Charging, or full: no news.
+        assert!(!low(13, true, profile));
+        assert!(!low(100, true, profile));
+        assert!(!low(100, false, profile));
+        assert!(low(20, false, profile));
+
+        assert!(!low(50, false, profile));
+        let silent = DeviceProfile {
+            low_notifications: false,
+            ..profile
+        };
+        assert!(!low(5, false, silent));
+    }
+
+    #[test]
+    fn a_level_for_the_pair_is_explained_by_a_side_or_by_the_case() {
+        let part = |percent| PartBattery::from_report(percent, false);
+        let case_only = EarbudBatteries {
+            case: part(12),
+            ..Default::default()
+        };
+        assert!(case_only.explain(12));
+        assert!(!case_only.explain(18));
+        let worn = EarbudBatteries {
+            right: part(18),
+            ..case_only
+        };
+        assert!(worn.explain(18));
+        assert!(!EarbudBatteries::default().explain(18));
+    }
+
+    #[test]
+    fn an_estimated_earbud_level_is_marked_in_its_alert() {
+        let estimated = PartBattery {
+            estimated: true,
+            ..PartBattery::from_report(10, false).unwrap()
+        };
+        let parts = EarbudBatteries {
+            left: Some(estimated),
+            ..Default::default()
+        };
+        assert_eq!(
+            EarbudAlerts::default().observe(parts, DeviceProfile::default()),
+            ["left earbud ~10%"]
+        );
+    }
+
+    #[test]
     fn disabled_and_disconnected_alerts_are_not_emitted() {
         let s = Settings {
             low_notifications: false,
@@ -2401,6 +2583,80 @@ mod connection_identity_tests {
     }
 
     #[test]
+    fn a_bluetooth_action_needs_exactly_one_matching_device() {
+        let settings = Settings::default();
+        let buds = |id: &str, name: &str| BluetoothReading {
+            id: id.into(),
+            name: name.into(),
+            ..radio(id)
+        };
+        let mut snapshot = LiveSnapshot {
+            bluetooth_checked_at: 1,
+            inputs_checked_at: 1,
+            bluetooth: vec![buds("unit-6i", "FreeBuds 6i"), buds("unit-arc", "FreeArc")],
+            ..Default::default()
+        };
+        let target = |snapshot: &LiveSnapshot, settings: &Settings, now| {
+            snapshot.only_bluetooth_device(settings, now, |name| name.starts_with("FreeBuds"))
+        };
+        assert_eq!(target(&snapshot, &settings, 1).as_deref(), Some("unit-6i"));
+
+        // The same earbuds with a reading of their own are still one device.
+        let mut input = usb("bt-6i", "unit-6i", InputStatus::Bluetooth);
+        input.name = "FreeBuds 6i".into();
+        snapshot.input_peripherals = vec![input];
+        assert_eq!(target(&snapshot, &settings, 1).as_deref(), Some("unit-6i"));
+
+        let mut hidden = settings.clone();
+        hidden.set_profile_visible("unit-6i", false);
+        assert_eq!(target(&snapshot, &hidden, 1), None);
+
+        // Two pairs leave it open which one is meant.
+        snapshot.bluetooth.push(buds("unit-pro", "FreeBuds Pro 4"));
+        assert_eq!(target(&snapshot, &settings, 1), None);
+
+        // Gone, or not heard from for a while.
+        snapshot.bluetooth.truncate(1);
+        assert_eq!(target(&snapshot, &settings, 1000), None);
+    }
+
+    #[test]
+    fn earbud_levels_survive_a_missed_scan_for_a_minute() {
+        let battery = |percent, checked_at| {
+            Some(InputBattery {
+                percent,
+                charge: InputCharge::Discharging,
+                estimated: false,
+                checked_at,
+                stale: false,
+            })
+        };
+        let mut windows_only = usb("bt-buds", "unit-buds", InputStatus::Bluetooth);
+        windows_only.battery = battery(100, 160);
+        let mut previous = windows_only.clone();
+        previous.battery = battery(92, 100);
+        previous.earbuds = Some(EarbudBatteries {
+            right: PartBattery::from_report(92, false),
+            ..Default::default()
+        });
+
+        let mut missed = windows_only.clone();
+        missed.keep_earbud_levels(&previous, 160);
+        assert_eq!(missed, previous);
+
+        let mut expired = windows_only.clone();
+        expired.keep_earbud_levels(&previous, 161);
+        assert_eq!(expired, windows_only);
+
+        // A new answer always wins.
+        let mut answered = previous.clone();
+        answered.battery = battery(91, 160);
+        let expected = answered.clone();
+        answered.keep_earbud_levels(&previous, 160);
+        assert_eq!(answered, expected);
+    }
+
+    #[test]
     fn confirmed_container_keeps_one_card_and_one_profile_across_connection_changes() {
         let mut snapshot = LiveSnapshot {
             bluetooth_checked_at: 1,
@@ -2449,6 +2705,18 @@ mod connection_identity_tests {
         ];
         assert_eq!(snapshot.preferred_inputs(1).count(), 2);
         assert_eq!(snapshot.connected_bluetooth(1).count(), 1);
+    }
+
+    #[test]
+    fn only_the_computer_itself_has_the_computer_container() {
+        let mut computer = [0xff; 16];
+        computer[..8].fill(0);
+        assert!(is_computer_container(&computer));
+        // No container at all, and a mouse on a USB port.
+        assert!(!is_computer_container(&[0; 16]));
+        let mut mouse = computer;
+        mouse[0] = 1;
+        assert!(!is_computer_container(&mouse));
     }
 
     #[test]

@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.2.0 — 2026-12-27
+
+**Why 1.2.0 and not 1.1.1:** a patch number (1.1.x) is for fixes only. This release also adds features, so it is a minor version. Settings from 1.1.0 stay as they are.
+
+### New
+
+- The low battery alert for earbuds names the side that is low, such as "right earbud 15%", and each side has its own alert. There is also an alert when the charging case is low.
+- **Noise control** in the right-click menu of the GearDot icon and the taskbar indicator changes the mode of FreeBuds 6i, Pro 4 and Pro 5 without opening the window. It appears while one such pair is connected.
+- **Noise control** for Samsung Galaxy Buds2, Buds2 Pro, Buds FE, Buds3, Buds3 FE, Buds3 Pro, Buds4 and Buds4 Pro, on the Earbuds page and in the right-click menu: Off, Ambient sound and Noise canceling, plus Adaptive on Buds3 Pro, Buds4 and Buds4 Pro. A user confirmed the modes on Buds3 Pro; the other models have not been tried with GearDot. When the earbuds miss a command, GearDot sends it once more, and `monitor.log` says why a change failed.
+- **My device isn't listed…** in Devices makes a report with the names of your connected USB and Bluetooth devices and the model IDs of the USB ones, so support for a missing device can be added. Serial numbers and Bluetooth addresses are left out.
+- Reports can be sent with a Google form, without a GitHub account. **My device isn't listed…** and **Send report…** show the report in GearDot first, where you name the device, choose what is wrong and delete anything you do not want to share. Then open it in the form or on GitHub, or copy it.
+- **Read Logitech G435 battery** in Settings → Device profiles, for the older G435 receiver (`046D:0ACB`). It is off by default and appears only when that receiver is connected. Each read pauses the headset's sound and microphone for a second or two, so GearDot reads it at most every 15 minutes and only while no sound is playing. The level is an estimate from the battery voltage. Not yet tried on a real headset with GearDot.
+
+### Changed
+
+- Noise control for Huawei earbuds uses the names and symbols of the Huawei app: Off, Awareness and Noise canceling. The page now follows a mode changed on the phone or the earbuds within about 10 seconds, so **Check current mode** is gone. Only the symbol of the selected mode lights up, without a frame around it.
+- **Send report…** in a device's menu replaces **Report on GitHub…**. It uses the detected device name instead of a name you gave the device, and long reports are shortened so the browser can open them. An owner's name in a device name, such as "Ahmed's Buds3 Pro", is left out.
+- A laptop's own touchpad and keyboard, such as "HIDI2C Device", are no longer listed under **No battery reading**. GearDot leaves out the mice and keyboards that Windows says are part of the computer.
+
+### Fixed
+
+- Reading the battery, reading the noise mode and changing it now take turns on Huawei earbuds, which accept one connection at a time.
+- GearDot no longer closes by itself about 20 seconds after it starts on some PCs, which made every device disappear. Reported with AirPods Pro on a laptop.
+- AirPods and Beats keep their battery level between announcements. Each scan started from nothing, so the level, and the taskbar widget with it, vanished whenever the earbuds stayed quiet for a few seconds. The last level now stays for up to 5 minutes while Windows reports them connected.
+- Earbuds that report each side show the weaker side as their main level, or the side in use while the other one charges. The main level came from Windows, which rounds it, so a card could say 100% with the right side at 92%, and a low battery alert could come late. Seen on FreeBuds 6i and FreeArc.
+- **Copy report** in the menu of a Bluetooth device copies its report instead of saying "Device report unavailable."
+- A Bluetooth name that Windows cut in the middle of a letter no longer ends in "�".
+- Earbuds with "Buds" in their name, such as "Ahmed's Buds3 Pro", stay on the Earbuds page when a scan does not get the level of each side.
+- A Bluetooth mouse or keyboard whose own name differs from its name in Windows is listed once. A Logitech Lift was shown as both "LIFT" and "Logitech LIFT VERTICAL ERGONOMIC MOUSE", then twice under the second name.
+- GameSir Cyclone 2 (`3537:100B`) shows its own name instead of "Xbox 360 Controller for Windows".
+- A device plugged into a USB hub no longer takes the hub's name, such as "USB2.1 Hub".
+- A controller with keyboard or mouse interfaces is listed once.
+- The Tezarre TK63 receiver (`25A7:FA17`) is listed as a keyboard instead of a mouse. The Keycool KC-84 uses the same receiver, so both names are shown. Its battery level is not supported yet.
+- The RIG WX1 headset (`047F:C05F`) is recognised when Windows lists it as speakers. Its battery level is not supported yet.
+- A device on a receiver that Windows only calls "2.4G Wireless Receiver" is listed once instead of twice. Reported with a Redragon M914 on `25A7:FA7C`.
+- Mice on `25A7:FA7C` are shown as "Wireless gaming mouse", not "Fantech Helios Go XD5". Redragon, Fantech, Ardor Gaming and Lamzu mice all use this receiver ID, so GearDot cannot tell the model. Choose **Rename** in the device's menu to give it its own name.
+- Mice on the `25A7:FA07`, `25A7:FA08` and `36A7:A880` receivers are no longer listed twice when the bundled readers call them by different names.
+
 ## 1.1.0 — 2026-12-22
 
 **Why 1.1.0 and not 1.0.1:** a patch number (1.0.x) is for fixes only. This release adds features, removes the CPU, GPU and RAM readings and changes the settings file, so it is a minor version. Settings from 1.0.0 are upgraded automatically, and a copy of the old file is kept.

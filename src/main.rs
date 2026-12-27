@@ -16,6 +16,8 @@ mod driver_bridge;
 mod earbud_actions;
 #[cfg(windows)]
 mod edge_hover;
+#[cfg(any(windows, test))]
+mod galaxy_buds;
 #[cfg(windows)]
 mod hid_discovery;
 #[cfg(any(windows, test))]
@@ -62,6 +64,7 @@ fn main() {
         matches!(
             arg.as_str(),
             "--batteryhub-g435-probe"
+                | "--older-g435-probe"
                 | "--batteryhub-probe"
                 | "--moto-buds-probe"
                 | "--baseus-probe"

@@ -317,6 +317,27 @@ pub fn set_startup(enabled: bool) -> io::Result<()> {
     }
 }
 
+/// Notes a crash that is not a Rust panic in the log, so a report shows why the monitor stopped.
+pub fn log_crashes() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SetUnhandledExceptionFilter, EXCEPTION_POINTERS,
+    };
+    unsafe extern "system" fn note(info: *const EXCEPTION_POINTERS) -> i32 {
+        if let Some(record) = info.as_ref().and_then(|info| info.ExceptionRecord.as_ref()) {
+            let offset =
+                (record.ExceptionAddress as usize).wrapping_sub(GetModuleHandleW(null()) as usize);
+            let _ = wireless_battery_monitor::diagnostics::Log::Monitor.event(
+                "crash",
+                &format!("code {:08X} at offset {offset:X}", record.ExceptionCode),
+            );
+        }
+        0 // EXCEPTION_CONTINUE_SEARCH: Windows handles the crash as usual.
+    }
+    unsafe {
+        SetUnhandledExceptionFilter(Some(note));
+    }
+}
+
 /// Native notification-area balloon; respects Windows notification preferences.
 pub struct Notifier {
     hwnd: HWND,

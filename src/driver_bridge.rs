@@ -1,12 +1,13 @@
 //! Normalize readings from vendor backends before matching the Windows device list.
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 use wireless_battery_monitor::battery::Connection;
 use wireless_battery_monitor::preferences::{
     local_id, normalized_device_name, CachedPhoneBattery, EarbudBatteries, InputBattery,
     InputCharge, InputKind, InputPeripheral, InputStatus, PartBattery,
 };
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Reading {
     key: String,
@@ -200,12 +201,14 @@ impl Reading {
             container,
             earbuds,
             id,
-            name: self
-                .name
+            name: wireless_battery_monitor::registry_name(self.vid, self.pid)
+                .unwrap_or(&self.name)
                 .chars()
                 .filter(|c| !c.is_control())
                 .take(100)
-                .collect(),
+                .collect::<String>()
+                .trim_end_matches('\u{FFFD}')
+                .to_owned(),
             kind,
             status,
             connection_override: (self.asleep || status.level_label().is_some())
@@ -221,15 +224,10 @@ pub fn same_named_device(left: &InputPeripheral, right: &InputPeripheral) -> boo
         && !left.name.trim().is_empty()
         && !normalized_device_name(&left.name).is_empty()
         && normalized_device_name(&left.name) == normalized_device_name(&right.name)
-        && match (left.usb_ids, right.usb_ids) {
-            (Some(a), Some(b)) => {
-                a == b
-                    && (left.connection() == right.connection()
-                        || left.connection() == Connection::Unknown
-                        || right.connection() == Connection::Unknown)
-            }
-            _ => left.connection() == right.connection(),
-        }
+        && left.usb_ids.zip(right.usb_ids).is_none_or(|(a, b)| a == b)
+        && (left.connection() == right.connection()
+            || left.connection() == Connection::Unknown
+            || right.connection() == Connection::Unknown)
 }
 
 fn different_containers(left: &InputPeripheral, right: &InputPeripheral) -> bool {
@@ -269,6 +267,42 @@ pub fn add_new_windows_inputs(
         current.push(device);
     }
     current.len() != start
+}
+
+/// The side whose level stands for the pair: the weaker one, but not one that is charging in the
+/// case while the other is in use. People often wear one side only.
+fn main_bud(parts: EarbudBatteries) -> Option<PartBattery> {
+    [parts.left, parts.right]
+        .into_iter()
+        .flatten()
+        .min_by_key(|part| (part.charging, part.percent))
+}
+
+type BluetoothUnits = std::collections::BTreeMap<(u16, u16), Vec<String>>;
+
+/// Tells which Bluetooth device a reading belongs to. The readers name only its USB ID, so without
+/// this it had its own card beside the one from Windows, which often has another name for it.
+fn find_bluetooth_units(readings: &mut [Reading], units: impl FnOnce() -> BluetoothUnits) {
+    let mut unknown: Vec<_> = readings
+        .iter_mut()
+        .filter(|r| {
+            matches!(r.via.as_str(), "USB / Bluetooth" | "Bluetooth")
+                && r.container.is_none()
+                && !r.key.starts_with("bt:")
+                && r.pid != 0
+        })
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
+    let units = units();
+    for reading in &mut unknown {
+        // With two of the same model the reading could be of either, so it stays on its own.
+        if let Some([unit]) = units.get(&(reading.vid, reading.pid)).map(Vec::as_slice) {
+            reading.via = "Bluetooth".into();
+            reading.container = Some(unit.clone());
+        }
+    }
 }
 
 fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &str) {
@@ -357,6 +391,14 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
                     || (matches!(provider, "huawei-" | "soundcore-") && new.earbuds.is_some()))
             {
                 devices[index].earbuds = new.earbuds;
+                // Windows has one rounded level for the pair: it said 100% while the weaker bud was
+                // at 92%. Alerts and the taskbar use this level, so take the weaker bud's.
+                let has_bud = new
+                    .earbuds
+                    .is_some_and(|parts| parts.left.is_some() || parts.right.is_some());
+                if let Some(battery) = new.battery.filter(|level| has_bud && !level.estimated) {
+                    devices[index].battery = Some(battery);
+                }
             }
             if !ambiguous_controller
                 && devices[index].connection() == Connection::Usb
@@ -381,16 +423,19 @@ fn merge(devices: &mut Vec<InputPeripheral>, readings: Vec<Reading>, provider: &
                     && devices[index].usb_ids.is_some()
                     && devices[index].usb_ids == new.usb_ids
                 {
-                    // Keep a useful Windows name, including user-visible aliases.
+                    // Keep a useful Windows name, including user-visible aliases. A generic one
+                    // must go: the next reader finds this device again by its model name.
                     let name = devices[index].name.to_ascii_lowercase();
-                    if [
-                        "usb mouse",
-                        "usb keyboard",
-                        "usb controller",
-                        "xinput controller",
-                    ]
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
+                    let vid = devices[index].usb_ids.map_or(0, |(vid, _)| vid);
+                    if wireless_battery_monitor::generic_device_name(vid, &name)
+                        || [
+                            "usb mouse",
+                            "usb keyboard",
+                            "usb controller",
+                            "xinput controller",
+                        ]
+                        .iter()
+                        .any(|prefix| name.starts_with(prefix))
                     {
                         devices[index].name.clone_from(&new.name);
                     }
@@ -475,8 +520,10 @@ impl HeadsetControlDevice {
 }
 
 #[cfg(windows)]
-pub fn poll(devices: &mut Vec<InputPeripheral>) -> Option<CachedPhoneBattery> {
-    use std::time::Duration;
+pub fn poll(
+    devices: &mut Vec<InputPeripheral>,
+    read_older_g435: bool,
+) -> Option<CachedPhoneBattery> {
     let exe = std::env::current_exe().ok()?;
     let mut cached_phone = None;
     let sources = [
@@ -501,6 +548,9 @@ pub fn poll(devices: &mut Vec<InputPeripheral>) -> Option<CachedPhoneBattery> {
         let baseus = scope.spawn(|| read_earbuds("--baseus-probe"));
         let huawei = scope.spawn(|| read_earbuds("--huawei-earbuds-probe"));
         let soundcore = scope.spawn(|| read_earbuds("--soundcore-earbuds-probe"));
+        // AirPods and Beats only announce their level now and then, so GearDot itself listens: a
+        // new process for every scan would forget the level whenever one short scan hears nothing.
+        let mut apple = Some(scope.spawn(|| from_batteryhub(batteryhub::device::poll_airpods())));
         for (path, arg, prefix) in sources {
             match crate::bluetooth::run_probe::<Vec<Reading>>(
                 &path,
@@ -519,12 +569,25 @@ pub fn poll(devices: &mut Vec<InputPeripheral>) -> Option<CachedPhoneBattery> {
                     });
                     let _ = wireless_battery_monitor::diagnostics::Log::Monitor
                         .event("device driver", &format!("{prefix} responded"));
+                    find_bluetooth_units(
+                        &mut readings,
+                        wireless_battery_monitor::devices::bluetooth_units,
+                    );
                     merge(devices, readings, prefix);
                 }
                 Err(error) => {
                     let _ = wireless_battery_monitor::diagnostics::Log::Monitor
                         .event("device driver", &format!("{prefix}: {error}"));
                 }
+            }
+            // Before the C++ probe, which starts afresh each time and may have heard one side only.
+            match apple.take().map(|task| task.join()) {
+                Some(Ok(readings)) => merge(devices, readings, "batteryhub-"),
+                Some(Err(_)) => {
+                    let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+                        .event("device driver", "AirPods: listener stopped");
+                }
+                None => {}
             }
         }
         for (family, prefix, task) in [
@@ -548,6 +611,11 @@ pub fn poll(devices: &mut Vec<InputPeripheral>) -> Option<CachedPhoneBattery> {
     });
     let sony = from_batteryhub(batteryhub::device::poll_sony_headsets());
     merge(devices, sony, "batteryhub-");
+    merge(
+        devices,
+        older_g435(devices, read_older_g435, &exe),
+        "batteryhub-",
+    );
     // Use the packaged executable at an absolute path. No search on PATH or runtime download.
     let result = crate::bluetooth::run_probe::<HeadsetControlResponse>(
         &exe.with_file_name("HeadsetControl.exe"),
@@ -589,9 +657,94 @@ impl Reading {
     }
 }
 
+/// The Logitech G435 receiver that only answers while its sound is stopped.
+pub(crate) const OLDER_G435: (u16, u16) = (0x046d, 0x0acb);
+
+/// When to read that receiver again, and the level to show until then.
+#[derive(Default)]
+struct OlderG435 {
+    next: Option<Instant>,
+    last: Option<(Instant, Reading)>,
+}
+
+impl OlderG435 {
+    /// Each read stops the sound, so even a failed one is not repeated soon.
+    const AFTER_READ: Duration = Duration::from_secs(15 * 60);
+    const AFTER_SOUND: Duration = Duration::from_secs(60);
+    const KEEP_LEVEL: Duration = Duration::from_secs(2 * 60 * 60);
+
+    fn due(&self, now: Instant) -> bool {
+        self.next.is_none_or(|next| now >= next)
+    }
+
+    /// `readings` is empty when sound was playing and the receiver was left alone.
+    fn record(&mut self, readings: std::io::Result<Vec<Reading>>, now: Instant) {
+        let Ok(readings) = readings else {
+            self.next = Some(now + Self::AFTER_READ);
+            return;
+        };
+        let Some(reading) = readings.into_iter().find(|r| (r.vid, r.pid) == OLDER_G435) else {
+            self.next = Some(now + Self::AFTER_SOUND);
+            return;
+        };
+        self.next = Some(now + Self::AFTER_READ);
+        if !reading.connected {
+            self.last = None;
+        } else if reading.percent >= 0 {
+            self.last = Some((now, reading));
+        }
+    }
+
+    fn level(&self, now: Instant) -> Option<Reading> {
+        self.last
+            .as_ref()
+            .filter(|(at, _)| now.duration_since(*at) < Self::KEEP_LEVEL)
+            .map(|(_, reading)| reading.clone())
+    }
+}
+
+#[cfg(windows)]
+fn older_g435(devices: &[InputPeripheral], enabled: bool, exe: &std::path::Path) -> Vec<Reading> {
+    static STATE: std::sync::Mutex<OlderG435> = std::sync::Mutex::new(OlderG435 {
+        next: None,
+        last: None,
+    });
+    let mut state = STATE.lock().unwrap_or_else(|error| error.into_inner());
+    if !enabled || !devices.iter().any(|d| d.usb_ids == Some(OLDER_G435)) {
+        *state = OlderG435::default();
+        return Vec::new();
+    }
+    if state.due(Instant::now()) {
+        // A full conversation, including leaving the receiver's special mode, fits well inside
+        // this limit. Stopping it halfway would leave the headset silent until it is replugged.
+        let result = crate::bluetooth::run_probe(
+            exe,
+            &["--older-g435-probe"],
+            Duration::from_secs(40),
+            16 * 1024,
+            None,
+        );
+        let outcome = match &result {
+            Ok(readings) => {
+                let readings: &Vec<Reading> = readings;
+                match readings.first() {
+                    None => "sound is playing, not read".to_owned(),
+                    Some(r) if !r.connected => "headset is off".to_owned(),
+                    Some(r) if r.percent < 0 => "no answer".to_owned(),
+                    Some(r) => format!("{} mV", r.millivolts),
+                }
+            }
+            Err(error) => error.to_string(),
+        };
+        let _ = wireless_battery_monitor::diagnostics::Log::Monitor
+            .event("device driver", &format!("Older G435 receiver: {outcome}"));
+        state.record(result, Instant::now());
+    }
+    state.level(Instant::now()).into_iter().collect()
+}
+
 #[cfg(windows)]
 pub fn g435_fallback() -> Option<wireless_battery_monitor::battery::BatteryReading> {
-    use std::time::Duration;
     use wireless_battery_monitor::battery::{BatteryReading, Connection};
     let exe = std::env::current_exe().ok()?;
     for (executable, argument, driver) in [
@@ -654,10 +807,7 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
                         None,
                     )
                 };
-                let battery = [parts.left, parts.right]
-                    .into_iter()
-                    .flatten()
-                    .min_by_key(|part| part.percent);
+                let battery = main_bud(parts);
                 Some(Reading {
                     key: format!("bt:{address:012x}"),
                     name: device.name,
@@ -681,6 +831,7 @@ pub fn write_batteryhub_response(probe: &str) -> Result<(), Box<dyn std::error::
     }
     let devices = match probe {
         "--batteryhub-g435-probe" => batteryhub::device::poll_g435_adf(),
+        "--older-g435-probe" => batteryhub::device::poll_g435_acb(),
         "--moto-buds-probe" => batteryhub::device::poll_earbuds(false),
         "--baseus-probe" => batteryhub::device::poll_earbuds(true),
         _ => batteryhub::poll_all_devices(),
@@ -900,6 +1051,80 @@ mod tests {
     }
 
     #[test]
+    fn earbud_level_follows_the_weaker_bud_instead_of_the_rounded_windows_level() {
+        let earbuds = |percent, parts| Reading {
+            key: "bt:0123456789ab".into(),
+            kind: "earbuds".into(),
+            via: "Bluetooth".into(),
+            percent,
+            earbuds: parts,
+            ..reading("HUAWEI FreeBuds 6i")
+        };
+        let parts = |estimated| {
+            let part = |percent| {
+                PartBattery::from_report(percent, false)
+                    .map(|part| PartBattery { estimated, ..part })
+            };
+            Some(EarbudBatteries {
+                left: part(96),
+                right: part(92),
+                case: part(90),
+            })
+        };
+        let level = |new: Reading, provider| {
+            let mut devices = Vec::new();
+            merge(&mut devices, vec![earbuds(100, None)], "batteryhub-");
+            merge(&mut devices, vec![new], provider);
+            assert_eq!(devices.len(), 1);
+            (devices[0].battery.unwrap().percent, devices[0].earbuds)
+        };
+        assert_eq!(
+            level(earbuds(92, parts(false)), "huawei-"),
+            (92, parts(false))
+        );
+        // Levels in coarse steps are no better than the one from Windows.
+        assert_eq!(
+            level(earbuds(80, parts(true)), "soundcore-"),
+            (100, parts(true))
+        );
+        // Neither is the case on its own.
+        let case = parts(false).map(|parts| EarbudBatteries {
+            left: None,
+            right: None,
+            ..parts
+        });
+        assert_eq!(level(earbuds(90, case), "huawei-"), (100, case));
+    }
+
+    #[test]
+    fn the_pair_level_is_the_weaker_side_in_use() {
+        let level = |left: Option<(i32, bool)>, right: Option<(i32, bool)>| {
+            let part = |side: Option<(i32, bool)>| {
+                side.and_then(|(percent, charging)| PartBattery::from_report(percent, charging))
+            };
+            main_bud(EarbudBatteries {
+                left: part(left),
+                right: part(right),
+                case: part(Some((10, false))),
+            })
+            .map(|part| (part.percent, part.charging))
+        };
+        assert_eq!(
+            level(Some((96, false)), Some((92, false))),
+            Some((92, false))
+        );
+        // The right side is charging in the case and the left one is worn.
+        assert_eq!(
+            level(Some((80, false)), Some((30, true))),
+            Some((80, false))
+        );
+        assert_eq!(level(Some((80, true)), Some((30, true))), Some((30, true)));
+        // The side in the closed case is not reported.
+        assert_eq!(level(None, Some((86, false))), Some((86, false)));
+        assert_eq!(level(None, None), None);
+    }
+
+    #[test]
     fn identical_attached_models_do_not_get_an_arbitrarily_assigned_reading() {
         let mut first = reading("Example Mouse").into_device("windows-").unwrap();
         first.battery = None;
@@ -941,6 +1166,196 @@ mod tests {
         assert_eq!(inventory[0].name, "Office mouse");
         assert_eq!(inventory[0].connection(), Connection::Dongle);
         assert_eq!(inventory[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn a_generic_receiver_name_does_not_list_one_mouse_twice() {
+        // Reported with a mouse on 25A7:FA7C: Windows only knows the receiver's name, and both
+        // bundled readers know the model.
+        let mut windows = reading("2.4G Wireless Receiver")
+            .into_device("windows-")
+            .unwrap();
+        windows.battery = None;
+        let id = windows.id.clone();
+        let mut inventory = vec![windows];
+        merge(
+            &mut inventory,
+            vec![reading("Fantech Helios Go XD5")],
+            "batteryhub-",
+        );
+        merge(
+            &mut inventory,
+            vec![reading("Fantech Helios Go XD5")],
+            "wdbm-",
+        );
+        assert_eq!(inventory.len(), 1);
+        assert_eq!(inventory[0].name, "Fantech Helios Go XD5");
+        assert_eq!(inventory[0].id, id);
+        assert_eq!(inventory[0].battery.unwrap().percent, 74);
+    }
+
+    #[test]
+    fn a_receiver_many_brands_use_has_a_neutral_name_and_one_card() {
+        // 25A7:FA7C is in the Redragon M914, Fantech XD5, Lamzu Atlantis V2 and others, and the
+        // readers call every one of them the Fantech. On the other two the readers disagree.
+        for (ids, shown, first, second) in [
+            (
+                (0x25a7, 0xfa7c),
+                "Wireless gaming mouse",
+                "Fantech Helios Go XD5",
+                "Fantech Helios Go XD5",
+            ),
+            (
+                (0x25a7, 0xfa07),
+                "Areson wireless mouse",
+                "Redragon wireless device",
+                "Redragon wireless mouse",
+            ),
+            (
+                (0x36a7, 0xa880),
+                "WLMOUSE Beast X Max",
+                "WLmouse Beast X Max",
+                "WLMouse Beast MAX",
+            ),
+        ] {
+            let read = |name: &str| Reading {
+                vid: ids.0,
+                pid: ids.1,
+                ..reading(name)
+            };
+            // Windows shows the registry name, because the receiver only has a generic one.
+            let mut windows = read(shown).into_device("windows-").unwrap();
+            windows.battery = None;
+            let mut inventory = vec![windows];
+            merge(&mut inventory, vec![read(first)], "batteryhub-");
+            merge(&mut inventory, vec![read(second)], "wdbm-");
+            let names: Vec<_> = inventory
+                .iter()
+                .map(|device| device.name.as_str())
+                .collect();
+            assert_eq!(names, [shown]);
+            assert_eq!(inventory[0].battery.unwrap().percent, 74);
+
+            // The readers alone, before Windows lists the device.
+            let mut inventory = Vec::new();
+            merge(&mut inventory, vec![read(first)], "batteryhub-");
+            merge(&mut inventory, vec![read(second)], "wdbm-");
+            assert_eq!(inventory.len(), 1);
+            assert_eq!(inventory[0].name, shown);
+        }
+    }
+
+    #[test]
+    fn a_bluetooth_mouse_with_two_names_is_one_card() {
+        use wireless_battery_monitor::preferences::{BluetoothReading, LiveSnapshot};
+        // Issue 20: Windows lists the mouse as "LIFT"; both readers use the mouse's own name.
+        let cards = |mice: &[&str], units: &[&str], wdbm_ids: (u16, u16)| {
+            let mut input_peripherals = Vec::new();
+            for (provider, (vid, pid)) in [("batteryhub-", (0x046d, 0xb031)), ("wdbm-", wdbm_ids)] {
+                let mut readings: Vec<_> = (0..mice.len())
+                    .map(|index| Reading {
+                        key: format!("logi:unit:{index}"),
+                        via: "USB / Bluetooth".into(),
+                        vid,
+                        pid,
+                        percent: 50,
+                        ..reading("Logitech LIFT VERTICAL ERGONOMIC MOUSE")
+                    })
+                    .collect();
+                find_bluetooth_units(&mut readings, || {
+                    let units = units.iter().map(|unit| unit.to_string()).collect();
+                    [((0x046d, 0xb031), units)].into()
+                });
+                merge(&mut input_peripherals, readings, provider);
+            }
+            let snapshot = LiveSnapshot {
+                bluetooth_checked_at: 1,
+                inputs_checked_at: 1,
+                bluetooth: mice
+                    .iter()
+                    .map(|unit| BluetoothReading {
+                        id: format!("bt-{unit}"),
+                        name: "LIFT".into(),
+                        percent: Some(50),
+                        kind: None,
+                        container: Some(unit.to_string()),
+                    })
+                    .collect(),
+                input_peripherals,
+                ..Default::default()
+            };
+            let windows = snapshot.connected_bluetooth(1).map(|r| r.name.clone());
+            let readers = snapshot
+                .preferred_inputs(1)
+                .map(|d| format!("{} ({:?})", d.name, d.connection()));
+            windows.chain(readers).collect::<Vec<_>>()
+        };
+        // The second reader sent no IDs at first, which left it a card of its own.
+        for wdbm_ids in [(0x046d, 0xb031), (0, 0)] {
+            assert_eq!(
+                cards(&["mouse"], &["mouse"], wdbm_ids),
+                ["Logitech LIFT VERTICAL ERGONOMIC MOUSE (Bluetooth)"]
+            );
+            // Neither of two such mice may disappear, whichever one a reading belongs to.
+            let two = cards(&["first", "second"], &["first", "second"], wdbm_ids);
+            assert_eq!(two.iter().filter(|name| *name == "LIFT").count(), 2);
+        }
+    }
+
+    #[test]
+    fn only_a_reading_without_its_device_is_looked_up() {
+        let mut readings = [
+            Reading {
+                vid: 0x046d,
+                pid: 0xc548,
+                ..reading("behind a receiver")
+            },
+            Reading {
+                key: "bt:{01234567-89ab-cdef-0123-456789abcdef}".into(),
+                via: "Bluetooth".into(),
+                vid: 0x046d,
+                pid: 0xb031,
+                ..reading("already known")
+            },
+        ];
+        find_bluetooth_units(&mut readings, || panic!("not needed"));
+        assert!(readings.iter().all(|r| r.container.is_none()));
+    }
+
+    #[test]
+    fn separate_devices_with_one_usb_id_all_stay_listed() {
+        // Two receivers of the same model: a reading cannot be assigned, but both are shown.
+        let mut first = reading("2.4G Wireless Receiver")
+            .into_device("windows-")
+            .unwrap();
+        first.battery = None;
+        first.container = Some("receiver-1".into());
+        let mut second = first.clone();
+        second.id = "second-receiver".into();
+        second.container = Some("receiver-2".into());
+        let mut inventory = vec![first, second];
+        for provider in ["batteryhub-", "wdbm-"] {
+            merge(
+                &mut inventory,
+                vec![reading("Fantech Helios Go XD5")],
+                provider,
+            );
+        }
+        assert_eq!(inventory.len(), 2);
+
+        // Two models behind one receiver, each found by a different reader.
+        let mut shared = reading("2.4G Wireless Receiver")
+            .into_device("windows-")
+            .unwrap();
+        shared.battery = None;
+        let mut inventory = vec![shared];
+        merge(&mut inventory, vec![reading("Mouse A")], "batteryhub-");
+        merge(&mut inventory, vec![reading("Mouse B")], "wdbm-");
+        let names: Vec<_> = inventory
+            .iter()
+            .map(|device| device.name.as_str())
+            .collect();
+        assert_eq!(names, ["Mouse A", "Mouse B"]);
     }
 
     #[test]
@@ -1120,5 +1535,88 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].connection(), Connection::Dongle);
         assert_eq!(devices[0].battery.unwrap().percent, 64);
+    }
+
+    #[test]
+    fn older_g435_is_read_rarely_and_never_while_sound_plays() {
+        let start = Instant::now();
+        let minutes = |count: u64| start + Duration::from_secs(count * 60);
+        let level = |percent| Reading {
+            key: "g435:0acb".into(),
+            name: "Logitech G435".into(),
+            kind: "headset".into(),
+            percent,
+            millivolts: 3798,
+            connected: true,
+            vid: OLDER_G435.0,
+            pid: OLDER_G435.1,
+            ..Reading::default()
+        };
+        let mut state = OlderG435::default();
+        assert!(state.due(start));
+
+        // Sound was playing: nothing was sent, so it may look again in a minute.
+        state.record(Ok(Vec::new()), start);
+        assert!(!state.due(start + Duration::from_secs(59)));
+        assert!(state.due(minutes(1)));
+        assert!(state.level(minutes(1)).is_none());
+
+        state.record(Ok(vec![level(55)]), minutes(1));
+        assert!(!state.due(minutes(15)));
+        assert!(state.due(minutes(16)));
+
+        // The level stays while sound plays or a read fails, but not for hours.
+        state.record(Ok(Vec::new()), minutes(16));
+        state.record(Ok(vec![level(-1)]), minutes(17));
+        assert!(!state.due(minutes(31)));
+        state.record(Err(std::io::Error::other("timed out")), minutes(32));
+        assert!(!state.due(minutes(46)));
+        assert_eq!(state.level(minutes(120)).unwrap().percent, 55);
+        assert!(state.level(minutes(121)).is_none());
+
+        state.record(
+            Ok(vec![Reading {
+                connected: false,
+                ..level(-1)
+            }]),
+            minutes(47),
+        );
+        assert!(state.level(minutes(47)).is_none());
+        assert!(!state.due(minutes(61)));
+    }
+
+    #[test]
+    fn older_g435_level_joins_the_windows_headset() {
+        let mut devices = vec![InputPeripheral {
+            container: None,
+            earbuds: None,
+            id: "audio-g435".into(),
+            name: "Headphones (G435 Wireless Gaming Headset)".into(),
+            kind: InputKind::Headset,
+            status: InputStatus::Usb,
+            connection_override: None,
+            usb_ids: Some(OLDER_G435),
+            battery: None,
+        }];
+        merge(
+            &mut devices,
+            vec![Reading {
+                key: "g435:0acb".into(),
+                name: "Logitech G435".into(),
+                kind: "headset".into(),
+                via: "2.4 GHz receiver".into(),
+                percent: 55,
+                millivolts: 3798,
+                connected: true,
+                vid: OLDER_G435.0,
+                pid: OLDER_G435.1,
+                ..Reading::default()
+            }],
+            "batteryhub-",
+        );
+        assert_eq!(devices.len(), 1);
+        let battery = devices[0].battery.unwrap();
+        assert_eq!((battery.percent, battery.estimated), (55, true));
+        assert_eq!(devices[0].connection(), Connection::Dongle);
     }
 }

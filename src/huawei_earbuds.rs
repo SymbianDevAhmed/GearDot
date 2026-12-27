@@ -8,7 +8,7 @@ pub struct Report {
     pub parts: EarbudBatteries,
 }
 
-fn crc(bytes: &[u8]) -> u16 {
+pub(crate) fn crc(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0u16, |mut crc, byte| {
         crc ^= u16::from(*byte) << 8;
         for _ in 0..8 {
@@ -107,8 +107,12 @@ fn reported_noise_mode(stream: &[u8]) -> Option<u8> {
 #[cfg(windows)]
 pub mod windows {
     use super::{battery_report, reported_noise_mode, Report};
-    use crate::bt_serial::{Socket, SERIAL_PORT};
+    use crate::bt_serial::{Socket, Turn, SERIAL_PORT};
+    use std::time::Duration;
     use wireless_battery_monitor::preferences::normalized_device_name;
+
+    /// How long to wait for another GearDot process that talks to the earbuds.
+    const TURN: Duration = Duration::from_secs(3);
 
     // Read the overall level, component levels and charging state.
     const QUERY: [u8; 14] = [0x5a, 0, 9, 0, 1, 8, 1, 0, 2, 0, 3, 0, 0xfb, 0xb9];
@@ -150,7 +154,7 @@ pub mod windows {
             Action::Transparency => Some((2, 0xff)),
             Action::NoiseCancelling => Some((1, 0xff)),
             Action::ReadNoise => None,
-            Action::Disconnect => return None,
+            Action::Adaptive | Action::Disconnect => return None,
         };
         let read = |socket: &Socket, expected| {
             socket.exchange(query, |stream| {
@@ -163,6 +167,7 @@ pub mod windows {
                 (expected == Action::ReadNoise || expected == mode).then_some(mode)
             })
         };
+        let _turn = Turn::wait(address, TURN);
         for channel in [Some(1), None] {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;
@@ -199,6 +204,7 @@ pub mod windows {
             [None, Some(1)]
         };
         let mut overall = None;
+        let _turn = Turn::wait(address, TURN);
         for channel in routes {
             let Some(socket) = Socket::open(address, SERIAL_PORT, channel) else {
                 continue;
@@ -253,6 +259,16 @@ mod tests {
             assert_eq!(report.parts.right.unwrap().percent, 100);
             assert_eq!(report.parts.case.unwrap().percent, case);
         }
+    }
+
+    #[test]
+    fn reads_a_captured_report_of_earbuds_charging_in_their_case() {
+        // Capture from HuaweiPods HuaweiRfcommResponseParserTest. The earbuds' own total (96) is the
+        // weaker bud, which is also the level GearDot shows for the pair.
+        let frame = captured("5A00180001080101600203606413030301010004020A140502010126EC");
+        let report = battery_report(&frame, false).unwrap();
+        assert_eq!(report.overall, Some(96));
+        assert_eq!(report.parts.summary(), "L 96% ⚡ · R 100% ⚡ · Case 19%");
     }
 
     #[test]

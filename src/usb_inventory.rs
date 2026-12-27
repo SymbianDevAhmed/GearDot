@@ -8,6 +8,8 @@ pub(crate) struct UsbInterface {
     pub kind: InputKind,
     pub name: String,
     pub product_name: bool,
+    /// The registry lists this USB ID as this kind of device.
+    pub catalogued: bool,
     pub receiver: bool,
     pub bus: Connection,
     pub wired: bool,
@@ -18,7 +20,7 @@ pub(crate) struct UsbInterface {
 
 fn priority(interface: &UsbInterface) -> (bool, bool, bool, bool, bool, bool, u8) {
     let name = interface.name.to_ascii_lowercase();
-    let confirmed_kind = interface.product_name
+    let named_kind = interface.product_name
         && match interface.kind {
             InputKind::Keyboard => name.contains("keyboard"),
             InputKind::Mouse => name.contains("mouse"),
@@ -39,7 +41,7 @@ fn priority(interface: &UsbInterface) -> (bool, bool, bool, bool, bool, bool, u8
         interface.battery.is_some(),
         interface.wired,
         interface.product_name && !generic_composite(&name),
-        confirmed_kind,
+        interface.catalogued || named_kind,
         interface.product_name,
         interface.primary,
         fallback,
@@ -54,6 +56,23 @@ pub(crate) fn generic_composite(name: &str) -> bool {
 pub(crate) fn is_receiver(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.contains("dongle") || name.contains("receiver") || name.contains("wireless adapter")
+}
+
+/// How many of a HID device's ancestors, nearest first, belong to the device itself. The rest are
+/// the hubs it is plugged into, whose names and identities are not the device's.
+pub(crate) fn own_node_count<'a>(ancestors: impl IntoIterator<Item = &'a str>) -> usize {
+    let mut device = None;
+    ancestors
+        .into_iter()
+        .take_while(|id| {
+            if id.starts_with(r"hid\") {
+                return device.is_none();
+            }
+            // One USB device can span several nodes: its interfaces, then the device itself.
+            let ids = crate::device_catalog::usb_ids(id);
+            ids.is_some() && *device.get_or_insert(ids) == ids
+        })
+        .count()
 }
 
 pub(crate) fn physical_bus<'a>(
@@ -134,6 +153,7 @@ mod tests {
             kind,
             name: "Akko Keyboard".into(),
             product_name: true,
+            catalogued: false,
             receiver: false,
             bus: Connection::Usb,
             wired: false,
@@ -152,6 +172,62 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].kind, InputKind::Keyboard);
         assert_eq!(devices[0].name, "Akko Keyboard");
+    }
+
+    #[test]
+    fn a_hub_does_not_lend_its_name_to_the_devices_behind_it() {
+        // Reported with a Cyclone 2 and a keyboard receiver shown as "USB2.1 Hub".
+        let hub = r"usb\vid_05e3&pid_0610\5";
+        let receiver = [
+            r"hid\vid_25a7&pid_fa17&mi_00\1",
+            r"usb\vid_25a7&pid_fa17&mi_00\2",
+            r"usb\vid_25a7&pid_fa17\3",
+            hub,
+            r"usb\root_hub30\4",
+        ];
+        assert_eq!(own_node_count(receiver), 3);
+        let simple = [r"hid\vid_1&pid_2\1", r"usb\vid_0001&pid_0002\3", hub];
+        assert_eq!(own_node_count(simple), 2);
+        assert_eq!(own_node_count([r"hid\x\1", r"bthledevice\y\2"]), 1);
+    }
+
+    #[test]
+    fn a_pads_xbox_node_belongs_to_the_same_usb_device() {
+        let pad = [
+            r"hid\vid_3537&pid_100b&ig_00\1",
+            r"usb\vid_3537&pid_100b&ig_00\2",
+            r"usb\vid_3537&pid_100b\3",
+            r"usb\vid_05e3&pid_0610\5",
+        ];
+        assert_eq!(own_node_count(pad), 3);
+        // Pads on one Xbox 360 wireless receiver have IDs of their own and stay separate.
+        let wireless = [
+            r"hid\vid_045e&pid_02a1&ig_00\1",
+            r"usb\vid_045e&pid_02a1&ig_00\2",
+            r"usb\vid_045e&pid_0719\3",
+        ];
+        assert_eq!(own_node_count(wireless), 2);
+    }
+
+    #[test]
+    fn a_catalogued_controller_is_not_listed_as_its_keyboard_interface() {
+        // A Cyclone 2 (3537:100B) also has keyboard and mouse interfaces, and its own name does
+        // not say "controller".
+        let make = |kind, name: &str, primary, catalogued| UsbInterface {
+            name: name.into(),
+            primary,
+            catalogued,
+            ..akko("pad", kind)
+        };
+        let windows = "Xbox 360 Controller for Windows";
+        let devices = collapse_interfaces(vec![
+            make(InputKind::Keyboard, windows, true, false),
+            make(InputKind::Mouse, windows, false, false),
+            make(InputKind::Gamepad, "GameSir Cyclone 2", false, true),
+        ]);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].name, "GameSir Cyclone 2");
+        assert_eq!(devices[0].kind, InputKind::Gamepad);
     }
 
     #[test]
