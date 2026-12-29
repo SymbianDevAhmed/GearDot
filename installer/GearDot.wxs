@@ -26,7 +26,15 @@
                   Value="[PREVIOUSINSTALLFOLDER]" />
     <CustomAction Id="ClearLvlStartup" FileKey="MonitorExe" ExeCommand="--clear-installed-startup"
                   Execute="immediate" Return="ignore" />
+    <!-- Windows Installer reports success but leaves a running GearDot open from its old file.
+         The EXE setup asks it to exit first; this closes whatever still runs. -->
+    <CustomAction Id="SetCloseGearDot" Property="WixQuietExec64CmdLine"
+                  Value="&quot;[System64Folder]taskkill.exe&quot; /F /IM GearDot.exe /IM GearDot-DeviceProbe.exe" />
+    <CustomAction Id="CloseGearDot" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+                  Execute="immediate" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="SetCloseGearDot" Before="CloseGearDot">NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CloseGearDot" Before="InstallValidate">NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="UsePreviousInstallFolder" After="AppSearch">PREVIOUSINSTALLFOLDER AND NOT INSTALLFOLDER</Custom>
       <Custom Action="ClearLvlStartup" Before="RemoveFiles">Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>

@@ -2,6 +2,15 @@
 
 What the numbers mean: [version numbers](README.md#-version-numbers).
 
+## 1.2.1 — not released yet
+
+### Fixed
+
+- Setup closes a running GearDot before it installs. Installing by hand while GearDot was open reported success but left the old version running until you chose Exit or restarted Windows. Uninstalling closes it too.
+- The Settings window opens beside the clock like Devices, and the window gets shorter on a small display. Part of it could open below the screen.
+- Devices says when files that belong to GearDot are missing, names them and tells you how to bring them back. Some battery levels were just absent.
+- Earbuds no longer keeps showing "Reading the current mode…" after a noise control change failed, or when the earbuds do not report their mode.
+
 ## 1.2.0 — 2026-12-27
 
 **Why 1.2.0 and not 1.1.1:** a patch number (1.1.x) is for fixes only. This release also adds features, so it is a minor version. Settings from 1.1.0 stay as they are.

@@ -3,7 +3,8 @@ use crate::{
     earbud_actions::NoiseModes,
     icon::{charging_bolt, taskbar_charge_ink, DeviceGlyph},
     taskbar_anchor::{
-        taskbar_fit, taskbar_hit_pixel, taskbar_slot_origin, TaskbarAnchor, TaskbarFit,
+        taskbar_fit, taskbar_hit_pixel, taskbar_slot_origin, window_place, TaskbarAnchor,
+        TaskbarFit, WindowPlace,
     },
 };
 use eframe::egui;
@@ -623,7 +624,7 @@ pub fn secondary_count() -> u8 {
     count
 }
 
-pub fn overview_position(slot: u8, width: i32, height: i32) -> Option<[f32; 2]> {
+pub fn overview_place(slot: u8, size: [f32; 2]) -> Option<WindowPlace> {
     unsafe {
         let taskbar = taskbar_for(slot);
         if taskbar.is_null() {
@@ -639,11 +640,11 @@ pub fn overview_position(slot: u8, width: i32, height: i32) -> Option<[f32; 2]> 
             return None;
         }
         let work = monitor.rcWork;
-        let dpi = GetDpiForWindow(taskbar).max(96);
-        let scale = 96.0 / dpi as f32;
-        let x = (work.right - px(width + 16, dpi)).max(work.left);
-        let y = (work.bottom - px(height + 48, dpi)).max(work.top);
-        Some([x as f32 * scale, y as f32 * scale])
+        Some(window_place(
+            [work.left, work.top, work.right, work.bottom],
+            GetDpiForWindow(taskbar),
+            size,
+        ))
     }
 }
 

@@ -396,17 +396,6 @@ pub(super) fn settings_group(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&
     });
 }
 
-pub(super) fn action_button(ui: &mut egui::Ui, text: &str, primary: bool) -> egui::Response {
-    ui.scope(|ui| {
-        if primary {
-            let inactive = &mut ui.visuals_mut().widgets.inactive;
-            inactive.weak_bg_fill = inactive.bg_fill;
-        }
-        ui.add(egui::Button::new(text).min_size(Vec2::new(ui.available_width(), 34.0)))
-    })
-    .inner
-}
-
 pub(super) fn monitor_picker(ui: &mut egui::Ui, label: &str, hint: &str, slot: &mut u8) {
     let secondary = taskbar::secondary_count();
     let monitor_name = |index| match index {

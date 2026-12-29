@@ -1,6 +1,20 @@
 //! Overview page: device cards, ordering, pins, links, history and rename dialogs.
 use super::*;
 
+fn missing_files_message(files: &[&str], portable: bool) -> String {
+    let fix = if portable {
+        "extract the whole ZIP into this folder again"
+    } else {
+        "run GearDot Setup again"
+    };
+    format!(
+        "Some battery levels can't be read without {}. To bring {} back, {fix}, then open \
+         GearDot again.",
+        files.join(" and "),
+        if files.len() == 1 { "it" } else { "them" }
+    )
+}
+
 impl DetailsCard {
     pub(super) fn device_cards(
         &self,
@@ -414,6 +428,13 @@ impl DetailsCard {
         let now = unix_now();
         let cards = self.visible_cards(palette, &snapshot, now);
         self.welcome_tip(ui, palette);
+        if !self.missing_files.is_empty() {
+            let portable = wireless_battery_monitor::preferences::is_portable();
+            section_card(ui, "Some GearDot files are missing", |ui| {
+                ui.weak(missing_files_message(&self.missing_files, portable));
+            });
+            ui.add_space(6.0);
+        }
         self.link_suggestion(ui, &cards);
         if cards.is_empty() {
             let scanning = !snapshot.monitor_session.is_empty()
@@ -952,5 +973,24 @@ impl DetailsCard {
             self.rename_device = None;
             self.messages[self.page as usize] = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_files_are_named_with_the_way_to_bring_them_back() {
+        assert_eq!(
+            missing_files_message(&["HeadsetControl.exe"], false),
+            "Some battery levels can't be read without HeadsetControl.exe. To bring it back, \
+             run GearDot Setup again, then open GearDot again."
+        );
+        let both = ["GearDot-DeviceProbe.exe", "HeadsetControl.exe"];
+        assert!(missing_files_message(&both, true).contains(
+            "GearDot-DeviceProbe.exe and HeadsetControl.exe. To bring them back, extract the \
+             whole ZIP"
+        ));
     }
 }

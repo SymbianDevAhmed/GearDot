@@ -120,14 +120,6 @@ impl DetailsCard {
             let palette = self.palette(ui);
             let now = Instant::now();
             let timing = options.edge_timing;
-            let demo_duration = Duration::from_millis(
-                u64::from(
-                    timing.hover_ms + timing.slide_ms + timing.detail_delay_ms + timing.detail_ms,
-                ) + 850,
-            );
-            let playing = self
-                .edge_preview_started
-                .is_some_and(|start| now - start < demo_duration);
             let height =
                 (56.0 * f32::from(options.scale) / 100.0 * selected.len() as f32 + 32.0).max(96.0);
             let (response, painter) = ui.allocate_painter(
@@ -138,12 +130,12 @@ impl DetailsCard {
             painter.rect_filled(blind, 6, colour(palette.background));
             let frame = self.edge_preview_motion.step(
                 now,
-                response.hovered() || playing,
+                response.hovered(),
                 false,
                 timing,
                 options.reduce_motion,
             );
-            if playing || response.hovered() || frame.opening > 0.0 {
+            if response.hovered() || frame.opening > 0.0 {
                 ui.ctx().request_repaint_after(Duration::from_millis(16));
             }
             if let Some(texture) = self.widget_previews[1].render(
@@ -173,7 +165,6 @@ impl DetailsCard {
                         .hover_pos()
                         .filter(|point| strip.contains(*point))
                         .map(|point| ((point.y - top) / cell) as usize)
-                        .or_else(|| playing.then_some(0))
                         .filter(|&slot| slot < selected.len())
                 } else {
                     None

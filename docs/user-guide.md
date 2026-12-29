@@ -12,7 +12,7 @@ Download a Windows 10 or 11 x64 package from [GitHub Releases](https://github.co
 
 Choose one installer. The EXE opens a classic setup wizard. Both installers let you choose the installation folder and select **Launch GearDot** at the end. Run the same installer again to **Repair** or **Uninstall**.
 
-For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetControl.exe` alongside `GearDot.exe`. Right-click the notification-area icon and choose **Exit** before you install an update by hand. An installed copy can update itself from **About**. If you installed a preview with a higher version number, uninstall it in **Settings → Apps** before installing the stable release.
+For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetControl.exe` alongside `GearDot.exe`. Right-click the notification-area icon and choose **Exit** before you install an update by hand or replace a Portable copy. From version 1.2.1, Setup closes a running GearDot itself. An installed copy can update itself from **About**. If you installed a preview with a higher version number, uninstall it in **Settings → Apps** before installing the stable release.
 
 ## Using GearDot
 

@@ -40,6 +40,8 @@ Var DetailsVisible
 ; Set by /UPDATE, which GearDot passes when it updates itself: wait until it has closed, show
 ; only the progress page, and open GearDot again.
 Var Update
+; 1 when Setup closed a running GearDot.
+Var WasRunning
 
 !define MUI_ICON "GearDot.ico"
 !define MUI_ABORTWARNING
@@ -112,10 +114,13 @@ Function CompletePage
     ${EndIf}
     ${NSD_CreateLabel} 0 4u 100% 19u "$2"
     Pop $0
-    ${If} $Mode == "install"
+    ${If} $Mode != "remove"
     ${AndIf} $Result == 0
         ${NSD_CreateCheckbox} 0 26u 100% 13u "&Launch GearDot"
         Pop $LaunchChoice
+        ${If} $WasRunning == 1
+            ${NSD_Check} $LaunchChoice
+        ${EndIf}
     ${EndIf}
     ${NSD_CreateButton} 0 48u 76u 15u "Show &details"
     Pop $DetailButton
@@ -225,6 +230,51 @@ Function WaitForGearDot
     !insertmacro WaitUntilClosed "HeadsetControl.exe"
 FunctionEnd
 
+; $0 is 0 when no GearDot runs. The names here and below are in src/runtime.rs.
+Function FindGearDot
+    System::Call 'kernel32::OpenMutexW(i 1, i 0, w "Local\WirelessBatteryMonitor.Tray") p.r0'
+    ${If} $0 != 0
+        System::Call 'kernel32::CloseHandle(p r0)'
+    ${EndIf}
+FunctionEnd
+
+; Asks a running GearDot to exit and waits up to 15 seconds. The MSI closes one that stays,
+; such as 1.1.0, which does not know this request.
+Function CloseGearDot
+    Call FindGearDot
+    ${If} $0 == 0
+        Return
+    ${EndIf}
+    StrCpy $WasRunning 1
+    DetailPrint "Closing GearDot..."
+    System::Call 'kernel32::OpenEventW(i 2, i 0, w "Local\GearDot.ExitForUpdate") p.r1'
+    ${If} $1 == 0
+        Return
+    ${EndIf}
+    System::Call 'kernel32::SetEvent(p r1)'
+    System::Call 'kernel32::CloseHandle(p r1)'
+    StrCpy $1 0
+    ${Do}
+        Sleep 250
+        Call FindGearDot
+        IntOp $1 $1 + 1
+        ${If} $1 >= 60
+            ${ExitDo}
+        ${EndIf}
+    ${LoopUntil} $0 == 0
+    ; It lets go of its files right after that.
+    Sleep 500
+FunctionEnd
+
+; Leaves GearDot running, as Setup found it.
+Function ReopenGearDot
+    ${If} $WasRunning == 1
+    ${AndIf} $Mode != "remove"
+        SetOutPath "$INSTDIR"
+        Exec '"$INSTDIR\GearDot.exe" --background'
+    ${EndIf}
+FunctionEnd
+
 Function OpenGearDot
     SetOutPath "$INSTDIR"
     Exec '"$INSTDIR\GearDot.exe"'
@@ -239,6 +289,8 @@ Section
             Call OpenGearDot
             Quit
         ${EndIf}
+    ${Else}
+        Call CloseGearDot
     ${EndIf}
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
@@ -277,9 +329,13 @@ Section
             Call OpenGearDot
             Quit
         ${EndIf}
+        Call ReopenGearDot
         Abort
     ${EndIf}
     ${If} $Update == 1
         Call OpenGearDot
+    ${ElseIf} ${Silent}
+        ; The wizard has a Launch GearDot box instead.
+        Call ReopenGearDot
     ${EndIf}
 SectionEnd
