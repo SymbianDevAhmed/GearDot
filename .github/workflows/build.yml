@@ -171,10 +171,10 @@ jobs:
           }
           Push-Location $stage
           try {
-            & (Join-Path $wix candle.exe) -arch x64 "-dVersion=$env:VERSION" GearDot.wxs
+            & (Join-Path $wix candle.exe) -arch x64 -ext WixUtilExtension "-dVersion=$env:VERSION" GearDot.wxs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             # The shared LocalAppData\Programs parent is intentionally retained after uninstall.
-            & (Join-Path $wix light.exe) -sice:ICE38 -sice:ICE64 -sice:ICE91 -out GearDot-Setup-x64.msi GearDot.wixobj
+            & (Join-Path $wix light.exe) -ext WixUtilExtension -sice:ICE38 -sice:ICE64 -sice:ICE91 -out GearDot-Setup-x64.msi GearDot.wixobj
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python $wizard GearDot-Setup-x64.msi
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -204,6 +204,21 @@ jobs:
           $testFolder = New-Item (Join-Path $env:RUNNER_TEMP 'geardot-installer-test') -ItemType Directory
           Copy-Item target/release-package/GearDot-Setup-x64.exe,target/release-package/GearDot-Setup-x64.msi $testFolder
           ./installer/test-installers.ps1 -PackageDirectory $testFolder.FullName
+      - name: Test the upgrade from earlier releases while GearDot runs
+        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 1.1.0 does not listen for the installer's request to exit; later releases do.
+          $latest = gh release view -R $env:GITHUB_REPOSITORY --json tagName --jq .tagName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $folders = foreach ($tag in @('geardot-1.1.0', $latest) | Select-Object -Unique) {
+            $folder = Join-Path $env:RUNNER_TEMP "previous/$tag"
+            gh release download $tag -R $env:GITHUB_REPOSITORY -p GearDot-Setup-x64.exe -p GearDot-Setup-x64.msi -D $folder
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $folder
+          }
+          ./installer/test-upgrade.ps1 -PackageDirectory target/release-package -PreviousDirectory $folders -Program target/release/wireless-battery-monitor.exe
       - uses: actions/upload-artifact@v6
         if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         with:
