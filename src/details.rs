@@ -39,6 +39,7 @@ use widgets::*;
 const NAVIGATION_WIDTH: f32 = 88.0;
 const NAVIGATION_PADDING: i8 = 8;
 const WINDOW_SIZE: [f32; 2] = [470.0, 664.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [422.0, 480.0];
 const WINDOW_RADIUS: f32 = 16.0;
 const WORKSPACE_RADIUS: f32 = 14.0;
 const CORNER_STEPS: usize = 12;
@@ -46,7 +47,7 @@ const CORNER_STEPS: usize = 12;
 pub fn show(open_settings: bool, demo: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(WINDOW_SIZE)
-        .with_min_inner_size([422.0, 480.0])
+        .with_min_inner_size(MIN_WINDOW_SIZE)
         .with_decorations(false)
         .with_transparent(true)
         .with_icon(egui::IconData {
@@ -59,20 +60,22 @@ pub fn show(open_settings: bool, demo: bool) -> Result<(), Box<dyn std::error::E
     if let Ok(enabled) = runtime::startup_enabled() {
         settings.start_with_windows = enabled;
     }
-    if !open_settings && !demo {
-        if let Some([x, y]) = crate::taskbar::overview_position(
-            settings.monitor_slot,
-            WINDOW_SIZE[0] as i32,
-            WINDOW_SIZE[1] as i32,
-        ) {
-            viewport = viewport.with_position(Pos2::new(x, y));
+    if !demo {
+        if let Some(place) = crate::taskbar::overview_place(settings.monitor_slot, WINDOW_SIZE) {
+            viewport = viewport
+                .with_position(Pos2::from(place.position))
+                .with_inner_size([WINDOW_SIZE[0], place.height])
+                .with_min_inner_size([MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1].min(place.height)]);
         }
     }
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
-    let app = details_card(settings, open_settings, demo);
+    let mut app = details_card(settings, open_settings, demo);
+    if !demo {
+        app.missing_files = runtime::missing_program_files();
+    }
     eframe::run_native(
         runtime::DETAILS_TITLE,
         options,
@@ -115,7 +118,6 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         window_icons: runtime::WindowIcons::default(),
         widget_previews: Default::default(),
         edge_preview_motion: EdgeMotion::default(),
-        edge_preview_started: None,
         edge_preview_device: None,
         confirm_defaults: false,
         rename_device: None,
@@ -129,6 +131,7 @@ fn details_card(settings: Settings, open_settings: bool, demo: bool) -> DetailsC
         can_update: !demo && runtime::installed_by_setup(),
         update_feedback: None,
         forecast_history: None,
+        missing_files: Vec::new(),
     }
 }
 
@@ -202,7 +205,6 @@ struct DetailsCard {
     window_icons: runtime::WindowIcons,
     widget_previews: [WidgetPreview; 2],
     edge_preview_motion: EdgeMotion,
-    edge_preview_started: Option<Instant>,
     edge_preview_device: Option<(usize, Instant)>,
     /// A running "Check now" request in Settings.
     update_request: Option<std::sync::mpsc::Receiver<std::io::Result<UpdateState>>>,
@@ -216,6 +218,8 @@ struct DetailsCard {
     update_feedback: Feedback,
     /// Battery history for card forecasts, reloaded at most once a minute.
     forecast_history: Option<(u64, crate::history::DeviceHistory)>,
+    /// Programs that belong beside GearDot.exe and are not there.
+    missing_files: Vec<&'static str>,
 }
 
 use wireless_battery_monitor::hid_calibration::{self, Calibration, Candidate, InitialCapture};

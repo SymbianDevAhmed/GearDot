@@ -4,6 +4,29 @@ pub fn taskbar_slot_origin(width: i32, cell: i32, slot: usize) -> i32 {
     width - cell * (slot as i32 + 1)
 }
 
+/// Where a window opens beside the clock, in points, and how tall it can be there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowPlace {
+    pub position: [f32; 2],
+    pub height: f32,
+}
+
+/// Places a window of `size` points in the display's work area (left, top, right and bottom
+/// pixels). On a short display the window gets shorter instead of reaching below the screen.
+pub fn window_place(work: [i32; 4], dpi: u32, size: [f32; 2]) -> WindowPlace {
+    const RIGHT_GAP: f32 = 16.0;
+    const BOTTOM_GAP: f32 = 48.0;
+    let [left, top, right, bottom] = work.map(|edge| edge as f32 * 96.0 / dpi.max(96) as f32);
+    let height = size[1].min(bottom - top);
+    WindowPlace {
+        position: [
+            (right - size[0] - RIGHT_GAP).max(left),
+            (bottom - height - BOTTOM_GAP).max(top),
+        ],
+        height,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskbarFit {
     Standard,
@@ -65,6 +88,32 @@ impl TaskbarAnchor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_opens_beside_the_clock() {
+        let place = window_place([0, 0, 1920, 1040], 96, [470.0, 664.0]);
+        assert_eq!(place.position, [1434.0, 328.0]);
+        assert_eq!(place.height, 664.0);
+        // A display to the left of the primary one, at 150%.
+        let place = window_place([-2880, 0, 0, 1728], 144, [470.0, 664.0]);
+        assert_eq!(place.position, [-486.0, 440.0]);
+        assert_eq!(place.height, 664.0);
+    }
+
+    #[test]
+    fn the_window_never_reaches_below_a_short_display() {
+        // 1366 x 768 at 100% and 125%, and 1920 x 1080 at 175%, without the taskbar.
+        for (work, dpi) in [
+            ([0, 0, 1366, 720], 96),
+            ([0, 0, 1366, 708], 120),
+            ([0, 0, 1920, 996], 168),
+        ] {
+            let place = window_place(work, dpi, [470.0, 664.0]);
+            let bottom = work[3] as f32 * 96.0 / dpi as f32;
+            assert!(place.position[1] >= 0.0);
+            assert!(place.position[1] + place.height <= bottom);
+        }
+    }
 
     #[test]
     fn adaptive_layout_fits_every_device_before_selecting_the_strip() {

@@ -120,6 +120,18 @@ impl Drop for ExitRequest {
     }
 }
 
+/// The helper programs that belong beside GearDot.exe and are missing.
+pub fn missing_program_files() -> Vec<&'static str> {
+    std::env::current_exe().map_or_else(|_| Vec::new(), |exe| missing_beside(&exe))
+}
+
+fn missing_beside(exe: &Path) -> Vec<&'static str> {
+    ["GearDot-DeviceProbe.exe", "HeadsetControl.exe"]
+        .into_iter()
+        .filter(|name| !exe.with_file_name(name).is_file())
+        .collect()
+}
+
 /// SHA-256 of `bytes` in lower-case hex, from Windows.
 pub fn sha256(bytes: &[u8]) -> io::Result<String> {
     let length = u32::try_from(bytes.len()).map_err(io::Error::other)?;
@@ -330,6 +342,27 @@ mod update_tests {
     #[test]
     fn a_build_that_no_installer_made_is_not_updated_by_one() {
         assert!(!installed_by_setup());
+    }
+}
+
+#[cfg(test)]
+mod program_file_tests {
+    use super::*;
+
+    #[test]
+    fn names_only_the_helpers_that_are_missing() {
+        let folder = std::env::temp_dir().join(format!("geardot-files-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join("GearDot.exe");
+        assert_eq!(
+            missing_beside(&exe),
+            ["GearDot-DeviceProbe.exe", "HeadsetControl.exe"]
+        );
+        std::fs::write(folder.join("GearDot-DeviceProbe.exe"), b"").unwrap();
+        assert_eq!(missing_beside(&exe), ["HeadsetControl.exe"]);
+        std::fs::write(folder.join("HeadsetControl.exe"), b"").unwrap();
+        assert!(missing_beside(&exe).is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
 

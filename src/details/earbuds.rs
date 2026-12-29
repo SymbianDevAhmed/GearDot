@@ -29,6 +29,17 @@ impl NoiseMode {
             .is_none_or(|checked| now.saturating_duration_since(checked) >= wait)
     }
 
+    /// The line under the modes while none is known. A failed change has its own message.
+    fn note(&self, failed: bool) -> Option<&'static str> {
+        if self.current.is_some() || failed {
+            None
+        } else if self.missed < MODE_MISSES {
+            Some("Reading the current mode…")
+        } else {
+            Some("The earbuds do not report their mode.")
+        }
+    }
+
     fn answered(&mut self, mode: Option<EarbudAction>) {
         if mode.is_some() {
             self.current = mode;
@@ -276,10 +287,11 @@ impl DetailsCard {
                                         let focused = ui
                                             .input(|input| input.viewport().focused != Some(false));
                                         self.check_noise_mode(&id, focused);
-                                        let mode = self
-                                            .earbud_modes
-                                            .get(&id)
-                                            .and_then(|mode| mode.current);
+                                        let failed =
+                                            self.messages[Page::Earbuds as usize].is_some();
+                                        let known = self.earbud_modes.get(&id);
+                                        let mode = known.and_then(|mode| mode.current);
+                                        let note = known.and_then(|mode| mode.note(failed));
                                         let available = self.earbud_request.is_none();
                                         ui.add_enabled_ui(available, |ui| {
                                             // Four modes in one row would cut their names.
@@ -304,9 +316,9 @@ impl DetailsCard {
                                                 });
                                             }
                                         });
-                                        if mode.is_none() && available {
+                                        if let Some(note) = note.filter(|_| available) {
                                             ui.label(
-                                                egui::RichText::new("Reading the current mode…")
+                                                egui::RichText::new(note)
                                                     .small()
                                                     .color(colour(palette.muted)),
                                             );
@@ -379,6 +391,22 @@ mod tests {
         assert!(mode.due(start + MODE_RETRY));
         mode.answered(Some(EarbudAction::Off));
         assert!(mode.due(start + MODE_CHECK));
+    }
+
+    #[test]
+    fn an_unknown_mode_is_not_shown_as_loading_for_ever() {
+        let mut mode = NoiseMode::default();
+        assert_eq!(mode.note(false), Some("Reading the current mode…"));
+        assert_eq!(mode.note(true), None);
+        for _ in 0..MODE_MISSES {
+            mode.answered(None);
+        }
+        assert_eq!(
+            mode.note(false),
+            Some("The earbuds do not report their mode.")
+        );
+        mode.answered(Some(EarbudAction::Off));
+        assert_eq!(mode.note(false), None);
     }
 
     #[test]
