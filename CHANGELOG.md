@@ -9,6 +9,8 @@ What the numbers mean: [version numbers](README.md#-version-numbers).
 - Setup closes a running GearDot before it installs. Installing by hand while GearDot was open reported success but left the old version running until you chose Exit or restarted Windows. Uninstalling closes it too.
 - The Settings window opens beside the clock like Devices, and the window gets shorter on a small display. Part of it could open below the screen.
 - Devices says when files that belong to GearDot are missing, names them and tells you how to bring them back. Some battery levels were just absent.
+- A mouse or keyboard that goes to sleep keeps its last level for up to 15 minutes, dimmed and with its age, on Devices, the taskbar indicator and the slider. It used to disappear until you moved it. **Last reading** in Settings does the same for other devices; it kept them for one minute, and never worked for the VXE MAD R and the Logitech G435.
+- **Reconnect alerts** no longer shows "Device connected" each time a mouse or keyboard wakes up, only when it was away for more than 15 minutes or its receiver was unplugged.
 - Earbuds no longer keeps showing "Reading the current mode…" after a noise control change failed, or when the earbuds do not report their mode.
 
 ## 1.2.0 — 2026-12-27

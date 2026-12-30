@@ -56,6 +56,7 @@ use wireless_battery_monitor::{
         device_order, EdgeSide, InputCharge, LiveSnapshot, Settings, TaskbarMode, Theme,
         WidgetOptions,
     },
+    update::time_ago,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -151,15 +152,26 @@ pub fn widget_readings(
     let mut readings = Vec::new();
     for kind in DeviceKind::ALL {
         let visible = settings.profile_visible(kind.profile_id());
-        let reading = snapshot.reading(kind, now);
-        let Some(level) = reading.level.filter(|_| visible && reading.online()) else {
+        let keep = settings.keeps_last_level(kind.sleeps());
+        let reading = snapshot
+            .reading_or_last(kind, now)
+            .filter(|reading| visible && (keep || !reading.stale));
+        let Some(reading) = reading else {
+            continue;
+        };
+        let Some(level) = reading.level else {
             continue;
         };
         let prefix = if reading.estimated { "~" } else { "" };
+        let state = if reading.stale {
+            format!("last read {}", time_ago(reading.checked_at, now))
+        } else {
+            reading.state_label().to_owned()
+        };
         readings.push(WidgetReading {
             id: kind.profile_id().into(),
             name: settings.device_name(kind).to_owned(),
-            detail: format!("{prefix}{level}% · {}", reading.state_label()),
+            detail: format!("{prefix}{level}% · {state}"),
             connection: reading.connection,
             glyph: if kind == DeviceKind::Headset {
                 DeviceGlyph::Headset
@@ -173,6 +185,7 @@ pub fn widget_readings(
             low_threshold: settings
                 .battery_profile_for(kind.profile_id())
                 .low_threshold,
+            stale: reading.stale,
             estimated: reading.estimated,
             checked_at: reading.checked_at,
             charge_known: reading.charging.is_some(),
@@ -248,9 +261,9 @@ pub fn widget_readings(
                     let prefix = if reading.estimated { "~" } else { "" };
                     if reading.stale {
                         format!(
-                            "{prefix}{}% · last read {}s ago",
+                            "{prefix}{}% · last read {}",
                             reading.percent,
-                            now.saturating_sub(reading.checked_at)
+                            time_ago(reading.checked_at, now)
                         )
                     } else {
                         format!(
@@ -323,7 +336,8 @@ pub fn readings_for_display(
                 placement.taskbar
             })
             .unwrap_or(edge || !reading.unavailable || reading.coarse.is_some());
-            (visible && (!reading.stale || settings.show_last_battery)).then(|| WidgetReading {
+            let current = !reading.stale || settings.keeps_last_level(reading.glyph.sleeps());
+            (visible && current).then(|| WidgetReading {
                 glyph: placement
                     .icon
                     .map_or(reading.glyph, crate::icon::DeviceGlyph::for_input),
@@ -2445,6 +2459,36 @@ mod tests {
             reveal: 50,
             progress: vec![u16::from(level) * 10],
         }
+    }
+
+    #[test]
+    fn a_sleeping_mouse_keeps_its_last_level_on_the_taskbar() {
+        use wireless_battery_monitor::preferences::LiveReading;
+        let reading = |checked_at| LiveReading {
+            checked_at,
+            level: Some(12),
+            stale: true,
+            ..Default::default()
+        };
+        let mut settings = Settings::default();
+        let mut snapshot = LiveSnapshot {
+            devices: [reading(1_000), reading(1_000)],
+            ..Default::default()
+        };
+        let shown = |settings: &Settings, snapshot: &LiveSnapshot, now| {
+            readings_for_display(&widget_readings(settings, snapshot, now), settings, false)
+        };
+        let mouse = shown(&settings, &snapshot, 1_300);
+        assert_eq!(mouse.len(), 1, "a headset that is switched off is left out");
+        assert_eq!(mouse[0].glyph, DeviceGlyph::Mouse);
+        assert_eq!(mouse[0].detail, "12% · last read 5 min ago");
+        assert!(mouse[0].stale && !mouse[0].low());
+        assert!(shown(&settings, &snapshot, 2_000).is_empty());
+
+        settings.show_last_battery = true;
+        assert_eq!(shown(&settings, &snapshot, 1_300).len(), 2);
+        snapshot.devices[1] = LiveReading::default();
+        assert_eq!(shown(&settings, &snapshot, 1_300).len(), 1);
     }
 
     #[test]

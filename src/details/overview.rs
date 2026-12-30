@@ -24,31 +24,42 @@ impl DetailsCard {
     ) -> Vec<DeviceCard> {
         let mut cards = Vec::new();
         for (index, kind) in DeviceKind::ALL.into_iter().enumerate() {
-            let mut reading = snapshot.reading(kind, now);
+            let keep = self.original.keeps_last_level(kind.sleeps());
+            let mut reading = snapshot
+                .reading_or_last(kind, now)
+                .filter(|reading| keep || !reading.stale);
             if self.demo {
-                reading = wireless_battery_monitor::preferences::LiveReading {
+                reading = Some(wireless_battery_monitor::preferences::LiveReading {
                     level: Some([18, 64][index]),
                     checked_at: now,
                     connection: [Connection::Dongle, Connection::Wired][index],
                     charging: (index == 1).then_some(true),
                     ..Default::default()
-                };
+                });
             }
-            let Some(level) = reading.level.filter(|_| reading.online()) else {
+            let Some(reading) = reading else {
                 continue;
             };
+            let Some(level) = reading.level else {
+                continue;
+            };
+            let age = now.saturating_sub(reading.checked_at);
             let low_threshold = self
                 .original
                 .battery_profile_for(kind.profile_id())
                 .low_threshold;
             let is_low = reading.charging != Some(true) && level <= low_threshold;
-            let status = if is_low {
+            let status = if reading.stale {
+                "Not answering; it may be asleep or switched off"
+            } else if is_low {
                 "Low battery"
             } else {
                 reading.state_label()
             }
             .into();
-            let battery_note = if reading.confirmed_full() {
+            let battery_note = if reading.stale {
+                Some("Last reading")
+            } else if reading.confirmed_full() {
                 Some("Full")
             } else if reading.charging == Some(true) {
                 Some("Charging")
@@ -56,6 +67,16 @@ impl DetailsCard {
                 Some("Low battery")
             } else {
                 None
+            };
+            let ink = if reading.stale {
+                palette.muted
+            } else {
+                palette.battery_colour(
+                    level,
+                    low_threshold,
+                    reading.charging == Some(true),
+                    reading.confirmed_full(),
+                )
             };
             cards.push(DeviceCard {
                 earbuds: None,
@@ -72,14 +93,9 @@ impl DetailsCard {
                 connection: reading.connection,
                 status,
                 battery_note,
-                colour: colour(palette.battery_colour(
-                    level,
-                    low_threshold,
-                    reading.charging == Some(true),
-                    reading.confirmed_full(),
-                )),
+                colour: colour(ink),
                 approximate: reading.estimated,
-                stale_age: None,
+                stale_age: reading.stale.then_some(age),
             });
         }
         for reading in snapshot.connected_bluetooth(now) {
@@ -153,7 +169,7 @@ impl DetailsCard {
             let coarse = input.status.level_label();
             let display_battery = input
                 .battery
-                .filter(|b| !b.stale || self.original.show_last_battery);
+                .filter(|b| !b.stale || self.original.keeps_last_level(input.kind.sleeps()));
             let mut status = if coarse.is_some() {
                 "Battery level".to_owned()
             } else {

@@ -71,6 +71,11 @@ impl DeviceGlyph {
         }
     }
 
+    /// Whether devices of this type stop answering after a short time without use.
+    pub fn sleeps(self) -> bool {
+        matches!(self, Self::Mouse | Self::Keyboard)
+    }
+
     pub fn for_detected(name: &str, kind: InputKind, connection: Connection) -> Self {
         if connection == Connection::Bluetooth {
             Self::for_bluetooth(name, Some(kind))
