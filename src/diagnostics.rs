@@ -142,13 +142,19 @@ fn write_device_rows(
         report.push('\n');
     };
     for kind in DeviceKind::ALL {
-        let reading = snapshot.reading(kind, now);
-        if let Some(level) = reading.level.filter(|_| reading.online()) {
-            let battery = if reading.estimated {
+        let Some(reading) = snapshot.reading_or_last(kind, now) else {
+            continue;
+        };
+        if let Some(level) = reading.level {
+            let mut battery = if reading.estimated {
                 format!("~{level}% estimated")
             } else {
                 format!("{level}% device-reported")
             };
+            if reading.stale {
+                let age = now.saturating_sub(reading.checked_at);
+                let _ = write!(battery, " · last read {age}s ago");
+            }
             let usb_ids = reading.usb_ids.or_else(|| {
                 (kind == DeviceKind::Headset && reading.connection == Connection::Dongle)
                     .then_some((0x046d, 0x0adf))
@@ -511,8 +517,9 @@ pub fn unlisted_report(snapshot: &LiveSnapshot, now: u64, devices: &[UsbDevice])
     use std::fmt::Write as _;
     let shown = |device: &UsbDevice| {
         DeviceKind::ALL.iter().any(|kind| {
-            let reading = snapshot.reading(*kind, now);
-            reading.online() && reading.usb_ids == Some(device.ids)
+            snapshot
+                .reading_or_last(*kind, now)
+                .is_some_and(|reading| reading.usb_ids == Some(device.ids))
         }) || snapshot
             .preferred_inputs(now)
             .into_iter()

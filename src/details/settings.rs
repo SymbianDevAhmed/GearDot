@@ -489,7 +489,8 @@ impl DetailsCard {
                     &mut columns[1],
                     &mut self.settings.show_last_battery,
                     "Last reading",
-                    "Keep showing the last reading while a device is not reporting.",
+                    "Keep showing the last reading of any device for 15 minutes after it stops \
+                     reporting. Mice and keyboards always do this, because they sleep.",
                 );
             });
         });

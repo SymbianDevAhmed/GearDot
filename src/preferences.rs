@@ -761,6 +761,10 @@ impl Settings {
             .get(id)
             .is_none_or(|profile| profile.visible)
     }
+    /// Whether the last level of a device stays visible for a while after it stops answering.
+    pub fn keeps_last_level(&self, sleeps: bool) -> bool {
+        sleeps || self.show_last_battery
+    }
     pub fn placement(&self, id: &str) -> DevicePlacement {
         self.device_placements.get(id).copied().unwrap_or_default()
     }
@@ -1127,6 +1131,10 @@ fn write_json_in<T: Serialize>(dir: &std::path::Path, name: &str, value: &T) -> 
     result
 }
 
+/// How long the last level of a device that stopped answering is shown, and how long a mouse or
+/// keyboard can be quiet before its return counts as a new connection.
+pub const LAST_LEVEL_SECONDS: u64 = 15 * 60;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LiveReading {
     pub checked_at: u64,
@@ -1158,6 +1166,21 @@ impl LiveReading {
     }
     pub fn online(&self) -> bool {
         self.level.is_some() && !self.stale
+    }
+    /// This reading as the last known one, or `None` when there is none or it is too old.
+    pub fn last_known(&self, now: u64) -> Option<Self> {
+        let recent =
+            self.checked_at != 0 && now.saturating_sub(self.checked_at) <= LAST_LEVEL_SECONDS;
+        (recent && self.level.is_some()).then(|| Self {
+            stale: true,
+            charging: None,
+            ..self.clone()
+        })
+    }
+    /// Whether the device was away, so that its return is worth an alert. A mouse or keyboard
+    /// that only slept for a few minutes was not.
+    pub fn away(&self, sleeps: bool, now: u64) -> bool {
+        !self.online() && !(sleeps && self.last_known(now).is_some())
     }
     pub fn confirmed_full(&self) -> bool {
         !self.stale && !self.estimated && self.level == Some(100) && self.charging.is_some()
@@ -1200,6 +1223,13 @@ pub enum InputKind {
     Mouse,
     Headset,
     Other,
+}
+
+impl InputKind {
+    /// Mice and keyboards stop answering after a short time without use, to save battery.
+    pub fn sleeps(self) -> bool {
+        matches!(self, Self::Mouse | Self::Keyboard)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1777,6 +1807,16 @@ impl LiveSnapshot {
         }
         reading
     }
+
+    /// The current reading of a device, or its last one while that is recent enough to show.
+    pub fn reading_or_last(&self, kind: DeviceKind, now: u64) -> Option<LiveReading> {
+        let reading = self.reading(kind, now);
+        if reading.online() {
+            Some(reading)
+        } else {
+            reading.last_known(now)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1861,6 +1901,42 @@ impl AlertTracker {
 
     pub fn disconnected(&mut self) {
         self.charge_seen = false;
+    }
+}
+
+/// Decides when a device that shows a battery level again has really been away.
+#[derive(Default)]
+pub struct ReturnTracker {
+    seen: std::collections::BTreeMap<String, Seen>,
+    pass: u64,
+}
+
+struct Seen {
+    /// Unix time of the last battery reading.
+    at: u64,
+    pass: u64,
+}
+
+impl ReturnTracker {
+    /// Starts looking at the devices of one scan.
+    pub fn begin(&mut self, now: u64) {
+        let last = self.pass;
+        self.seen.retain(|_, seen| {
+            seen.pass == last || now.saturating_sub(seen.at) <= LAST_LEVEL_SECONDS
+        });
+        self.pass += 1;
+    }
+
+    /// Records a device with a battery level read at `at`. True when it was away before this
+    /// scan. A mouse or keyboard that `sleeps` has to be away for longer than its usual sleep.
+    pub fn returned(&mut self, id: &str, at: u64, sleeps: bool, now: u64) -> bool {
+        let pass = self.pass;
+        self.seen
+            .insert(id.to_owned(), Seen { at, pass })
+            .is_none_or(|before| {
+                before.pass + 1 < pass
+                    && !(sleeps && now.saturating_sub(before.at) <= LAST_LEVEL_SECONDS)
+            })
     }
 }
 
@@ -2492,6 +2568,68 @@ mod tests {
         };
         assert!(snapshot.reading(DeviceKind::Headset, 200).stale);
         assert!(!snapshot.reading(DeviceKind::Mouse, 200).stale);
+    }
+
+    #[test]
+    fn the_last_level_of_a_quiet_device_is_shown_for_a_while() {
+        let reading = LiveReading::from_reading(mouse(55, true), 1_000);
+        let last = reading.last_known(1_000 + LAST_LEVEL_SECONDS).unwrap();
+        assert_eq!((last.level, last.checked_at), (Some(55), 1_000));
+        assert!(last.stale && !last.online());
+        assert_eq!(last.charging, None, "charging is not known any more");
+        assert!(reading.last_known(1_001 + LAST_LEVEL_SECONDS).is_none());
+        assert!(LiveReading::default().last_known(1_000).is_none());
+
+        let mut snapshot = LiveSnapshot {
+            refresh_seconds: 60,
+            ..Default::default()
+        };
+        assert!(snapshot.reading_or_last(DeviceKind::Mouse, 900).is_none());
+        snapshot.devices[1] = reading;
+        let shown = |now| snapshot.reading_or_last(DeviceKind::Mouse, now);
+        assert!(shown(1_010).unwrap().online());
+        assert!(shown(1_500).unwrap().stale);
+        assert!(shown(1_001 + LAST_LEVEL_SECONDS).is_none());
+    }
+
+    #[test]
+    fn a_nap_is_not_a_reconnection() {
+        let asleep = LiveReading::from_reading(mouse(55, false), 1_000)
+            .last_known(1_100)
+            .unwrap();
+        assert!(!asleep.away(true, 1_000 + LAST_LEVEL_SECONDS));
+        assert!(asleep.away(true, 1_001 + LAST_LEVEL_SECONDS));
+        assert!(asleep.away(false, 1_100), "a headset was switched off");
+        assert!(LiveReading::default().away(true, 1_100), "unplugged");
+        assert!(!LiveReading::from_reading(mouse(55, false), 1_000).away(true, 1_100));
+    }
+
+    #[test]
+    fn a_device_returns_once_and_only_after_it_was_away() {
+        let mut tracker = ReturnTracker::default();
+        let mut scan = |now: u64, devices: &[(&str, bool)]| -> Vec<bool> {
+            tracker.begin(now);
+            devices
+                .iter()
+                .map(|(id, sleeps)| tracker.returned(id, now, *sleeps, now))
+                .collect()
+        };
+        let both = [("mouse", true), ("headset", false)];
+        assert_eq!(scan(1_000, &both), [true, true]);
+        assert_eq!(scan(1_012, &both), [false, false]);
+        assert!(scan(1_024, &[]).is_empty());
+        assert_eq!(scan(1_036, &both), [false, true]);
+        assert!(scan(1_048, &[]).is_empty());
+        assert_eq!(
+            scan(1_037 + LAST_LEVEL_SECONDS, &both),
+            [true, true],
+            "both were away for more than 15 minutes"
+        );
+        assert_eq!(
+            scan(5_000 + LAST_LEVEL_SECONDS, &both),
+            [false, false],
+            "a late scan is not an absence"
+        );
     }
     #[test]
     fn settings_from_older_versions_ignore_removed_power_saving_mode() {

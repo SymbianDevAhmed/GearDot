@@ -180,6 +180,10 @@ impl DeviceKind {
             Self::Mouse => "VXE MAD R",
         }
     }
+    /// Whether the device stops answering after a short time without use, to save battery.
+    pub fn sleeps(self) -> bool {
+        self == Self::Mouse
+    }
     pub fn index(self) -> usize {
         match self {
             Self::Headset => 0,

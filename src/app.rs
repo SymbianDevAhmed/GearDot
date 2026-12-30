@@ -30,7 +30,7 @@ use wireless_battery_monitor::{
     preferences::{
         live_data_dir, new_monitor_session, take_diagnostic_scan_request, tray_reading, unix_now,
         Alert, AlertTracker, BluetoothReading, EarbudAlerts, InputPeripheral, LiveReading,
-        LiveSnapshot, Settings, TaskbarMode, TemporaryMute,
+        LiveSnapshot, ReturnTracker, Settings, TaskbarMode, TemporaryMute, LAST_LEVEL_SECONDS,
     },
     update::UpdateState,
 };
@@ -95,7 +95,7 @@ pub struct TrayApp {
     detected_alerts: BTreeMap<String, AlertTracker>,
     /// Kept while the earbuds are away, so taking them out again does not repeat an alert.
     earbud_alerts: BTreeMap<String, EarbudAlerts>,
-    detected_with_battery: BTreeSet<String>,
+    detected_returns: ReturnTracker,
     vibration_until: [Option<Instant>; 4],
     snapshot: LiveSnapshot,
     settings: Settings,
@@ -300,7 +300,7 @@ impl TrayApp {
             alerts: std::array::from_fn(|_| AlertTracker::default()),
             detected_alerts: BTreeMap::new(),
             earbud_alerts: BTreeMap::new(),
-            detected_with_battery: BTreeSet::new(),
+            detected_returns: ReturnTracker::default(),
             vibration_until: [None; 4],
             alerts_muted: settings.battery_alerts_muted
                 || TemporaryMute::load().active(unix_now(), &snapshot.monitor_session),
@@ -872,11 +872,18 @@ impl TrayApp {
             Err(error) => {
                 delay = Duration::from_secs(self.settings.reconnect_seconds());
                 self.alerts[index].disconnected();
+                // Without its receiver the device is gone. Otherwise it is probably asleep.
+                let gone = matches!(error, BatteryError::ReceiverNotFound);
+                let keep = !gone && self.settings.keeps_last_level(kind.sleeps());
+                let previous = &self.snapshot.devices[index];
+                let last = previous.last_known(now).filter(|_| keep);
                 LiveReading {
-                    checked_at: now,
                     message: error.to_string(),
-                    estimated: kind == DeviceKind::Headset,
-                    ..Default::default()
+                    ..last.unwrap_or(LiveReading {
+                        checked_at: now,
+                        estimated: kind == DeviceKind::Headset,
+                        ..Default::default()
+                    })
                 }
             }
         };
@@ -887,7 +894,7 @@ impl TrayApp {
             && !self.settings.is_linked(kind.profile_id())
             && previous.checked_at != 0
             && !previous.message.is_empty()
-            && !previous.online()
+            && previous.away(kind.sleeps(), now)
             && status.online()
         {
             if let (Some(level), Some(notifier)) = (status.level, self.notifier.as_mut()) {
@@ -923,7 +930,7 @@ impl TrayApp {
 
     fn update_detected_alerts(&mut self, now: u64) {
         let mut connected = BTreeSet::new();
-        let mut with_battery = BTreeSet::new();
+        self.detected_returns.begin(now);
         let mut notifications = Vec::new();
 
         for reading in widget_readings(&self.settings, &self.snapshot, now) {
@@ -936,11 +943,13 @@ impl TrayApp {
             }
             let profile = self.settings.battery_profile_for(&reading.id);
             connected.insert(reading.id.clone());
+            let (read_at, sleeps) = (reading.checked_at, reading.glyph.sleeps());
             if !reading.unavailable
                 && !self.settings.is_linked(&reading.id)
-                && with_battery.insert(reading.id.clone())
+                && self
+                    .detected_returns
+                    .returned(&reading.id, read_at, sleeps, now)
                 && !reading.stale
-                && !self.detected_with_battery.contains(&reading.id)
                 && self.settings.connection_alerts
             {
                 notifications.push(("Device connected", reading.battery_summary()));
@@ -997,7 +1006,6 @@ impl TrayApp {
                 }
             }
         }
-        self.detected_with_battery = with_battery;
         self.detected_alerts
             .retain(|id, _| connected.contains(id.as_str()));
         if let Some(notifier) = self.notifier.as_mut().filter(|_| !self.alerts_muted) {
@@ -1519,8 +1527,13 @@ impl ApplicationHandler<Event> for TrayApp {
                                 device.keep_earbud_levels(previous, now);
                             }
                         } else if inputs.hid_error.is_none() {
+                            let keep = if self.settings.keeps_last_level(device.kind.sleeps()) {
+                                LAST_LEVEL_SECONDS
+                            } else {
+                                60
+                            };
                             device.battery = previous
-                                .filter(|reading| now.saturating_sub(reading.checked_at) <= 60)
+                                .filter(|reading| now.saturating_sub(reading.checked_at) <= keep)
                                 .map(|mut reading| {
                                     reading.stale = true;
                                     reading

@@ -10,4 +10,8 @@ ignore = [
     # (accesskit_unix). `cargo tree --target x86_64-pc-windows-msvc -i zbus` finds nothing,
     # so it is not in the Windows program. Added 2026-12-27; review when eframe is upgraded.
     "RUSTSEC-2026-0724",
+    # zbus 4 and zvariant 4, the same Linux-only screen-reader support. Neither is compiled
+    # in the Windows build log. Added 2026-12-30; review when eframe is upgraded.
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
