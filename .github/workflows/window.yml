@@ -1,0 +1,38 @@
+name: Look at the 1.2.1 test build
+on:
+  push:
+    branches: [diag-window]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        previous: [geardot-1.1.0, geardot-1.2.0]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Get the builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run watch 53054677861 -R $env:GITHUB_REPOSITORY --interval 20 | Out-Null
+          gh run download 53054677861 -R $env:GITHUB_REPOSITORY -n GearDot-windows-x64 -D "$env:RUNNER_TEMP/build"
+          if ($LASTEXITCODE) { exit 1 }
+          gh release download ${{ matrix.previous }} -R $env:GITHUB_REPOSITORY -p GearDot-Setup-x64.exe -D "$env:RUNNER_TEMP/${{ matrix.previous }}"
+          gh release download -R pal1000/mesa-dist-win -p '*release-msvc.7z' -D "$env:RUNNER_TEMP/m"
+          7z x (Get-ChildItem "$env:RUNNER_TEMP/m/*.7z").FullName "-o$env:RUNNER_TEMP/mesa" 'x64/*.dll' -y | Select-Object -Last 2
+      - name: Scan with Microsoft Defender
+        run: |
+          $d = (Get-ChildItem "$env:ProgramData/Microsoft/Windows Defender/Platform/*/MpCmdRun.exe", "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1).FullName
+          & $d -SignatureUpdate | Select-Object -Last 1
+          & $d -Scan -ScanType 3 -File "$env:RUNNER_TEMP\build" -DisableRemediation | ForEach-Object { "SCAN $_" }
+          "SCAN exit $LASTEXITCODE"
+          exit $LASTEXITCODE
+      - name: Open it
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: ./window.ps1 -Build "$env:RUNNER_TEMP/build" -Previous "$env:RUNNER_TEMP/${{ matrix.previous }}"
