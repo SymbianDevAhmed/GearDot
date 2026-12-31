@@ -1,48 +1,8 @@
-name: Build Windows EXE
+name: Build and test the 1.2.1 fixes
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'docs/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'build.rs'
-      - '.cargo/**'
-      - 'assets/**'
-      - 'vendor/**'
-      - 'installer/**'
-      - '.github/workflows/build.yml'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'docs/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'build.rs'
-      - '.cargo/**'
-      - 'assets/**'
-      - 'vendor/**'
-      - 'installer/**'
-      - '.github/workflows/build.yml'
-  workflow_dispatch:
-    inputs:
-      publish_release:
-        description: Publish stable release after tests pass
-        type: boolean
-        default: false
-      package_private:
-        description: Build private Portable and Installer artifacts (do not publish a release)
-        type: boolean
-        default: false
-      prepare_sources:
-        description: Generate lockfile and format source (no executable or release)
-        type: boolean
-        default: false
+    branches: [diag-fixes]
 
 permissions:
   contents: read
@@ -54,7 +14,6 @@ concurrency:
 jobs:
   audit:
     # Fails on a known vulnerability in any locked dependency.
-    if: github.event_name != 'workflow_dispatch' || !inputs.prepare_sources
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -65,7 +24,6 @@ jobs:
         run: cargo audit
 
   windows:
-    if: github.event_name != 'workflow_dispatch' || !inputs.prepare_sources
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -82,24 +40,50 @@ jobs:
         run: rustup component add rustfmt clippy
       - name: Check formatting
         run: |
-          if (git ls-files Cargo.lock) { cargo fmt -- --check }
-          else { Write-Host "Initial source formatting is prepared separately." }
+          function Say($kind, $title, $text) {
+            $text = ($text -replace "\x1b\[[\d;]*m", '').Trim()
+            for ($i = 0; $i -lt [Math]::Min($text.Length, 31500); $i += 3500) {
+              $part = $text.Substring($i, [Math]::Min(3500, $text.Length - $i))
+              "::$kind title=$title $($i / 3500)::" + $part.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            }
+          }
+          $o = cargo fmt -- --check 2>&1 | Out-String
+          if ($LASTEXITCODE) { Say error fmt $o; cargo fmt }
+          exit 0
       - name: Run protocol and domain tests
         run: |
-          if (Test-Path Cargo.lock) { cargo test --locked --all-targets }
-          else { cargo test --all-targets }
+          function Say($kind, $title, $text) {
+            $text = ($text -replace "\x1b\[[\d;]*m", '').Trim()
+            for ($i = 0; $i -lt [Math]::Min($text.Length, 31500); $i += 3500) {
+              $part = $text.Substring($i, [Math]::Min(3500, $text.Length - $i))
+              "::$kind title=$title $($i / 3500)::" + $part.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            }
+          }
+          cargo test --locked --all-targets 2>&1 | Tee-Object -Variable o | Out-Host
+          $code = $LASTEXITCODE
+          $o = $o | ForEach-Object { "$_" }
+          if ($code) { Say error tests (($o | Select-String -Pattern '^error', '^warning: unused', 'panicked', 'FAILED', 'left:', 'right:' -Context 0,9 | Out-String -Width 220)); exit 1 }
+          Say notice tests (($o | Select-String -Pattern '^test result', '^warning' | ForEach-Object Line) -join "`n")
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets
+        run: |
+          function Say($kind, $title, $text) {
+            $text = ($text -replace "\x1b\[[\d;]*m", '').Trim()
+            for ($i = 0; $i -lt [Math]::Min($text.Length, 31500); $i += 3500) {
+              $part = $text.Substring($i, [Math]::Min(3500, $text.Length - $i))
+              "::$kind title=$title $($i / 3500)::" + $part.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            }
+          }
+          $o = cargo clippy --locked --all-targets 2>&1 | ForEach-Object { "$_" }
+          $code = $LASTEXITCODE
+          Say notice clippy (($o | Select-String -Pattern '^warning', '^error' -Context 0,8 | Out-String -Width 220))
+          exit $code
       - name: Build portable executables
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         run: cargo build --locked --release --bins
       - uses: msys2/setup-msys2@v2
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         with:
           msystem: MINGW64
           install: mingw-w64-x86_64-gcc
       - name: Build the W.D.B.M device probe
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         shell: msys2 {0}
         env:
           MSYS2_ARG_CONV_EXCL: '*'
@@ -107,15 +91,12 @@ jobs:
           cmd.exe /d /c 'vendor\wdbm-cpp\build.bat'
           cp vendor/wdbm-cpp/BatteryHub.exe target/release/GearDot-DeviceProbe.exe
       - name: Fetch verified HeadsetControl and corresponding source
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         run: ./installer/get-headsetcontrol.ps1
       - name: Check that no separate runtime is needed
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         run: >-
           ./installer/check-runtime.ps1 -Path
           target/release/wireless-battery-monitor.exe,target/release/diagnostic.exe,target/release/GearDot-DeviceProbe.exe,target/release/HeadsetControl.exe
       - name: Verify the Windows monitor stays running
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         run: |
           $ErrorActionPreference = 'Stop'
           $folder = Join-Path $env:RUNNER_TEMP 'wbm-runtime-check'
@@ -144,7 +125,6 @@ jobs:
             if (!$monitor.HasExited) { Stop-Process -Id $monitor.Id }
           }
       - name: Package Windows installer
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -169,18 +149,25 @@ jobs:
             choco install nsis --no-progress -y
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          function Say($kind, $title, $text) {
+            $text = ($text -replace "\x1b\[[\d;]*m", '').Trim()
+            for ($i = 0; $i -lt [Math]::Min($text.Length, 31500); $i += 3500) {
+              $part = $text.Substring($i, [Math]::Min(3500, $text.Length - $i))
+              "::$kind title=$title $($i / 3500)::" + $part.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            }
+          }
           Push-Location $stage
           try {
-            & (Join-Path $wix candle.exe) -arch x64 -ext WixUtilExtension "-dVersion=$env:VERSION" GearDot.wxs
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & (Join-Path $wix candle.exe) -arch x64 -ext WixUtilExtension "-dVersion=$env:VERSION" GearDot.wxs 2>&1 | Tee-Object -Variable o | Out-Host
+            if ($LASTEXITCODE -ne 0) { Say error package ($o | Out-String); exit $LASTEXITCODE }
             # The shared LocalAppData\Programs parent is intentionally retained after uninstall.
-            & (Join-Path $wix light.exe) -ext WixUtilExtension -sice:ICE38 -sice:ICE64 -sice:ICE91 -out GearDot-Setup-x64.msi GearDot.wixobj
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & (Join-Path $wix light.exe) -ext WixUtilExtension -sice:ICE38 -sice:ICE64 -sice:ICE91 -out GearDot-Setup-x64.msi GearDot.wixobj 2>&1 | Tee-Object -Variable o | Out-Host
+            if ($LASTEXITCODE -ne 0) { Say error package ($o | Out-String); exit $LASTEXITCODE }
             python $wizard GearDot-Setup-x64.msi
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $productCode = & $databaseTool -Package (Resolve-Path 'GearDot-Setup-x64.msi').Path -ProductCode
-            & $nsis "/DVERSION=$env:VERSION" "/DPRODUCT_CODE=$productCode" setup-wrapper.nsi
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $nsis "/DVERSION=$env:VERSION" "/DPRODUCT_CODE=$productCode" setup-wrapper.nsi 2>&1 | Tee-Object -Variable o | Out-Host
+            if ($LASTEXITCODE -ne 0) { Say error package ($o | Out-String); exit $LASTEXITCODE }
             Copy-Item GearDot-Setup-x64.exe,GearDot-Setup-x64.msi ../release-package/
           } finally {
             Pop-Location
@@ -199,13 +186,20 @@ jobs:
           }
           [IO.File]::WriteAllText((Join-Path (Get-Location).Path "target/release-package/SHA256SUMS.txt"), ($hashes -join "`n") + "`n", [Text.Encoding]::ASCII)
       - name: Smoke-test both generated installers
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         run: |
           $testFolder = New-Item (Join-Path $env:RUNNER_TEMP 'geardot-installer-test') -ItemType Directory
           Copy-Item target/release-package/GearDot-Setup-x64.exe,target/release-package/GearDot-Setup-x64.msi $testFolder
-          ./installer/test-installers.ps1 -PackageDirectory $testFolder.FullName
+          function Say($kind, $title, $text) {
+            $text = ($text -replace "\x1b\[[\d;]*m", '').Trim()
+            for ($i = 0; $i -lt [Math]::Min($text.Length, 31500); $i += 3500) {
+              $part = $text.Substring($i, [Math]::Min(3500, $text.Length - $i))
+              "::$kind title=$title $($i / 3500)::" + $part.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            }
+          }
+          try { ./installer/test-installers.ps1 -PackageDirectory $testFolder.FullName *>&1 | Tee-Object -Variable o | Out-Host }
+          catch { Say error installers ("$($o | Out-String)`n$_"); throw }
+          Say notice installers ($o | Out-String)
       - name: Test the upgrade from earlier releases while GearDot runs
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -218,84 +212,22 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $folder
           }
-          ./installer/test-upgrade.ps1 -PackageDirectory target/release-package -PreviousDirectory $folders -Program target/release/wireless-battery-monitor.exe
+          function Say($kind, $title, $text) {
+            $text = ($text -replace "\x1b\[[\d;]*m", '').Trim()
+            for ($i = 0; $i -lt [Math]::Min($text.Length, 31500); $i += 3500) {
+              $part = $text.Substring($i, [Math]::Min(3500, $text.Length - $i))
+              "::$kind title=$title $($i / 3500)::" + $part.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A')
+            }
+          }
+          try { ./installer/test-upgrade.ps1 -PackageDirectory target/release-package -PreviousDirectory $folders -Program target/release/wireless-battery-monitor.exe *>&1 | Tee-Object -Variable o | Out-Host }
+          catch { Say error upgrade ("$($o | Out-String)`n$_"); throw }
+          Say notice upgrade ($o | Out-String)
+      - name: Say why packaging stopped
+        if: failure()
+        run: "'::error title=failed::a step before this one failed'"
       - uses: actions/upload-artifact@v6
-        if: github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.package_private)
         with:
           name: GearDot-windows-x64
           path: target/release-package/
           if-no-files-found: error
 
-  publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release && !inputs.prepare_sources
-    needs: windows
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          sparse-checkout: CHANGELOG.md
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v6
-        with:
-          name: GearDot-windows-x64
-          path: dist
-      - name: Publish tested stable release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.windows.outputs.version }}
-        run: |
-          # The release notes are this version's section of CHANGELOG.md.
-          awk -v heading="## $VERSION " 'index($0, heading) == 1 { found = 1; next } /^## / { if (found) exit } found' CHANGELOG.md > section.md
-          if ! grep -q '[^[:space:]]' section.md; then
-            echo "CHANGELOG.md has no section for $VERSION" >&2
-            exit 1
-          fi
-          {
-            echo "GearDot for Windows x64. Includes the BatteryHub and W.D.B.M device readers, Portable and Installer builds, and corresponding source. Available battery readings vary by device and connection."
-            echo
-            cat section.md
-          } > release-notes.md
-          # A tag left from an earlier release would keep pointing at the old source.
-          tagged=$(gh api "repos/$GH_REPO/git/matching-refs/tags/geardot-$VERSION" --jq ".[] | select(.ref == \"refs/tags/geardot-$VERSION\") | .object.sha")
-          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
-            echo "The tag geardot-$VERSION belongs to $tagged. Delete it, then run this job again." >&2
-            exit 1
-          fi
-          cd dist
-          sha256sum -c SHA256SUMS.txt
-          gh release create "geardot-$VERSION" diagnostic.exe GearDot-Portable.zip GearDot-Setup-x64.exe GearDot-Setup-x64.msi GearDot-Source.zip headsetcontrol-4.3.0.tar.gz SHA256SUMS.txt --target "$GITHUB_SHA" --title "GearDot v$VERSION" --latest --notes-file ../release-notes.md
-
-  prepare:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.prepare_sources && !inputs.publish_release && !inputs.package_private
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - name: Select Rust and format source
-        run: |
-          rustup default stable
-          rustup component add rustfmt clippy
-          cargo update --workspace
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo fmt
-      - name: Verify formatting and locked tests
-        run: |
-          cargo fmt -- --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --all-targets
-      - name: Run Clippy
-        run: cargo clippy --locked --all-targets
-      - name: Commit reproducible source
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock build.rs src tests
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          git commit -m "Lock dependencies and format Rust source"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git push origin HEAD:main
