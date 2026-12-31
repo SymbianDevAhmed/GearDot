@@ -29,6 +29,9 @@ Choose a package for **Windows 10 or 11 (64-bit)**.
 | [**Portable ZIP**](https://github.com/SymbianDevAhmed/GearDot/releases/latest/download/GearDot-Portable.zip) | Extract the whole ZIP to a folder and run `GearDot.exe` from that folder. |
 | [**MSI installer**](https://github.com/SymbianDevAhmed/GearDot/releases/latest/download/GearDot-Setup-x64.msi) | Open the package with Windows Installer. |
 
+> [!NOTE]
+> Windows may show **Windows protected your PC** the first time you run GearDot, because it is [not signed yet](CODE_SIGNING.md). If you downloaded it from this page or from [GitHub Releases](https://github.com/SymbianDevAhmed/GearDot/releases/latest), choose **More info**, then **Run anyway**. Do not run a copy from any other site.
+
 Connect a compatible device, then click the **GearDot icon** in the Windows notification area near the clock to see its battery and connection status.
 
 ---
