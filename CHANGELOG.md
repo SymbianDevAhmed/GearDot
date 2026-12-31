@@ -2,7 +2,7 @@
 
 What the numbers mean: [version numbers](README.md#-version-numbers).
 
-## 1.2.1 — not released yet
+## 1.2.1 — 2027-01-01
 
 ### Fixed
 
