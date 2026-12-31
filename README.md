@@ -85,7 +85,7 @@ A version has three numbers, such as **1.2.0**, based on [Semantic Versioning](h
 |---|---|---|
 | **1**.2.0 | there is a big change, for example when older settings can no longer be used | 2.0.0 |
 | 1.**2**.0 | there are new features; your settings carry over | 1.1.0 → 1.2.0 added noise control for Samsung earbuds, the report form and updates from inside GearDot |
-| 1.2.**0** | there are only fixes | 1.2.1 |
+| 1.2.**0** | there are only fixes | 1.2.0 → 1.2.1 keeps the level of a sleeping mouse on screen, and Setup closes GearDot itself |
 
 When one number goes up, the numbers after it start again at 0. The [changelog](CHANGELOG.md) lists what changed in each version, and GearDot tells you when a newer one is out.
 

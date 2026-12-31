@@ -23,7 +23,7 @@ For Portable, keep `portable.flag`, `GearDot-DeviceProbe.exe`, and `HeadsetContr
 
 | Where | Options |
 |---|---|
-| **Settings → Appearance** | Theme, transparency, Devices background, compact cards, reduced motion and last reading. A mouse or keyboard that goes to sleep keeps its last level, dimmed, for up to 15 minutes; **Last reading** does the same for other devices. |
+| **Settings → Appearance** | Theme, transparency, Devices background, compact cards, reduced motion and last reading. A mouse or keyboard that goes to sleep keeps its last level, dimmed, for up to 15 minutes. One that you switch off does too, because GearDot cannot tell the two apart. **Last reading** does the same for other devices. |
 | **Settings → General** | Refresh interval from 15 to 300 seconds, battery history (on by default; up to seven days on this PC, needed for the time left on cards), and Start with Windows in installed packages. |
 | **Settings, in general** | Point at the ⓘ beside a setting to see what it does. |
 | **Settings → Display settings** | Separate taskbar and slider settings for each display. |
